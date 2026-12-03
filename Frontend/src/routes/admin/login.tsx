@@ -20,7 +20,10 @@ function AdminLoginPage() {
     async function checkAuth() {
       const authStatus = await getAdminAuthStatus();
       if (!cancelled && authStatus.authenticated) {
-        await navigate({ to: "/admin/displays", replace: true });
+        await navigate({
+          to: getAdminHome(authStatus.roles),
+          replace: true,
+        });
       }
     }
 
@@ -43,7 +46,7 @@ function AdminLoginPage() {
         return;
       }
 
-      await navigate({ to: "/admin/displays", replace: true });
+      await navigate({ to: getAdminHome(authStatus.roles), replace: true });
     } catch (error) {
       setErrorMessage(
         error instanceof Error
@@ -110,4 +113,12 @@ function AdminLoginPage() {
       </section>
     </main>
   );
+}
+
+function getAdminHome(
+  roles: string[],
+): "/admin/displays" | "/admin/integrations" {
+  return roles.includes("ROLE_ADMIN")
+    ? "/admin/displays"
+    : "/admin/integrations";
 }
