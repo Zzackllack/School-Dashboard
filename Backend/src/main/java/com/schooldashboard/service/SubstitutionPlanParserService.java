@@ -17,6 +17,7 @@ import java.util.Set;
 import java.util.stream.Stream;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.jsoup.Connection;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
@@ -28,6 +29,7 @@ import org.springframework.stereotype.Service;
 @Service
 public class SubstitutionPlanParserService {
 
+	private static final int MAX_DOCUMENT_BYTES = 2 * 1024 * 1024;
 	private static final Logger logger = LoggerFactory.getLogger(SubstitutionPlanParserService.class);
 	private static final Pattern PAGE_PATTERN = Pattern.compile("(?i)seite\\s+(\\d+)\\s*/\\s*(\\d+)");
 
@@ -36,8 +38,20 @@ public class SubstitutionPlanParserService {
 	}
 
 	public ParsedPlanDocument parsePlanDocumentFromUrl(String url) {
+		return parsePlanDocumentFromUrl(url, 7_500);
+	}
+
+	public ParsedPlanDocument parsePlanDocumentFromUrl(String url, int timeoutMs) {
 		try {
-			Document doc = Jsoup.connect(url).get();
+			Connection.Response response = Jsoup.connect(url).timeout(timeoutMs).maxBodySize(MAX_DOCUMENT_BYTES + 1)
+					.followRedirects(false).execute();
+			if (response.statusCode() < 200 || response.statusCode() >= 300) {
+				throw new IOException("Substitution document did not return a successful response");
+			}
+			if (response.bodyAsBytes().length > MAX_DOCUMENT_BYTES) {
+				throw new IOException("Substitution document exceeds the size limit");
+			}
+			Document doc = response.parse();
 			ParsedPlanDocument parsedDocument = parseDocumentResult(doc);
 			logDiagnostics(parsedDocument.getDiagnostics());
 			return new ParsedPlanDocument(parsedDocument.getPlan(), doc.outerHtml(), parsedDocument.getDiagnostics());

@@ -1,14 +1,19 @@
 package com.schooldashboard.controller;
 
-import static org.mockito.Mockito.*;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.schooldashboard.service.ApiResponseCacheService;
-import com.schooldashboard.service.SubstitutionPlanService;
-import java.util.Collections;
-import java.util.List;
-import org.hamcrest.Matchers;
+import com.schooldashboard.integration.Integration;
+import com.schooldashboard.integration.IntegrationFailure;
+import com.schooldashboard.integration.IntegrationRefreshService;
+import com.schooldashboard.integration.IntegrationRefreshService.Freshness;
+import com.schooldashboard.integration.IntegrationRefreshService.Status;
+import com.schooldashboard.integration.PublishedIntegrationData;
+import java.time.Instant;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -19,68 +24,63 @@ import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest(SubstitutionController.class)
 @AutoConfigureMockMvc(addFilters = false)
-public class SubstitutionControllerTest {
+class SubstitutionControllerTest {
 
 	@Autowired
 	private MockMvc mockMvc;
 
 	@MockitoBean
-	private SubstitutionPlanService service;
+	private PublishedIntegrationData publishedData;
 
 	@MockitoBean
-	private ApiResponseCacheService cacheService;
+	private IntegrationRefreshService integrations;
 
 	@MockitoBean
+	@SuppressWarnings("unused")
 	private CacheManager cacheManager;
 
 	@Test
-	public void getPlansSuccess() throws Exception {
-		com.schooldashboard.model.SubstitutionPlan plan = new com.schooldashboard.model.SubstitutionPlan();
-		com.schooldashboard.model.SubstitutionEntry entry = new com.schooldashboard.model.SubstitutionEntry();
-		entry.setClasses("10a");
-		entry.setPeriod("2");
-		entry.setComment("Text from grouped row");
-		plan.addEntry(entry);
-		when(service.getSubstitutionPlans()).thenReturn(Collections.singletonList(plan));
-		mockMvc.perform(get("/api/substitution/plans")).andExpect(status().isOk())
-				.andExpect(jsonPath("$[0].entries[0].classes").value("10a"))
-				.andExpect(jsonPath("$[0].entries[0].comment").value("Text from grouped row"));
+	void returnsOnlyPublishedPlans() throws Exception {
+		when(publishedData.read(Integration.DSB)).thenReturn(Optional.of("""
+				[{"date":"2026-12-03","entries":[{"classes":"10a","period":"2","comment":"Text"}]}]
+				"""));
+
+		mockMvc.perform(get("/api/substitution/plans"))
+				.andExpect(status().isOk())
+				.andExpect(content().contentType("application/json"))
+				.andExpect(jsonPath("$[0].entries[0].classes").value("10a"));
 	}
 
 	@Test
-  public void getPlansEmptyFallsBackToDb() throws Exception {
-    when(service.getSubstitutionPlans()).thenReturn(Collections.emptyList());
-    when(cacheService.getRawJson("api/substitution/plans"))
-        .thenReturn(java.util.Optional.of("[{\"date\":\"d\"}]"));
-    mockMvc
-        .perform(get("/api/substitution/plans"))
-        .andExpect(status().isOk())
-        .andExpect(content().contentType("application/json"))
-        .andExpect(content().string("[{\"date\":\"d\"}]"));
-  }
+	void fallsBackToEmptyPlansWhenNothingHasBeenPublished() throws Exception {
+		when(publishedData.read(Integration.DSB)).thenReturn(Optional.empty());
+		mockMvc.perform(get("/api/substitution/plans"))
+				.andExpect(status().isOk())
+				.andExpect(content().json("[]"));
+	}
 
 	@Test
-  public void getPlansFailure() throws Exception {
-    when(service.getSubstitutionPlans()).thenThrow(new RuntimeException("bad"));
-    when(cacheService.getRawJson("api/substitution/plans")).thenReturn(java.util.Optional.empty());
-    mockMvc
-        .perform(get("/api/substitution/plans"))
-        .andExpect(status().isBadRequest())
-        .andExpect(content().string(org.hamcrest.Matchers.containsString("bad")));
-  }
+	void publicStatusOmitsPrivateFailureDetailsAndDisablesCaching() throws Exception {
+		when(integrations.freshness(Integration.DSB)).thenReturn(new Freshness(Instant.now(), Instant.now(),
+				Status.FAILED, "credential rejected: secret-password"));
+
+		mockMvc.perform(get("/api/substitution/status"))
+				.andExpect(status().isOk())
+				.andExpect(header -> org.junit.jupiter.api.Assertions.assertEquals("no-store",
+						header.getResponse().getHeader("Cache-Control")))
+				.andExpect(jsonPath("$.status").value("FAILED"))
+				.andExpect(jsonPath("$.issue").doesNotExist())
+				.andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("secret-password"))));
+	}
 
 	@Test
-	public void getPlansIncludesDailyNews() throws Exception {
-		com.schooldashboard.model.SubstitutionPlan plan = new com.schooldashboard.model.SubstitutionPlan("2024-01-01",
-				"t");
-		plan.getNews().addNewsItem("Announcement 1");
-		plan.getNews().addNewsItem("Announcement 2");
-		when(service.getSubstitutionPlans()).thenReturn(List.of(plan));
+	void statusFailureIsSafeAndGeneric() throws Exception {
+		when(integrations.freshness(Integration.DSB)).thenThrow(new IntegrationFailure(
+				IntegrationFailure.Code.SETTINGS_UNAVAILABLE));
 
-		mockMvc.perform(get("/api/substitution/plans")).andExpect(status().isOk())
-				.andExpect(jsonPath("$[0].news.date").value("2024-01-01"))
-				.andExpect(jsonPath("$[0].news.newsItems", Matchers.hasSize(2)))
-				.andExpect(jsonPath("$[0].news.newsItems[0]").value("Announcement 1"))
-				.andExpect(jsonPath("$[0].news.newsItems[1]").value("Announcement 2"));
+		mockMvc.perform(get("/api/substitution/status"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("FAILED"))
+				.andExpect(jsonPath("$.issue").value("SETTINGS_UNAVAILABLE"));
 	}
 }

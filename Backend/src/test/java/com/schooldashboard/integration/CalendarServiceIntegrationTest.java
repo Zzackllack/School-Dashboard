@@ -1,13 +1,14 @@
-package com.schooldashboard.service;
+package com.schooldashboard.integration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.schooldashboard.model.CalendarEvent;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.util.List;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,7 +17,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 @SpringBootTest(properties = "spring.task.scheduling.enabled=false")
-public class CalendarServiceIntegrationTest {
+class CalendarServiceIntegrationTest {
 
 	private static final String ICS_DATA = String.join("\r\n", "BEGIN:VCALENDAR", "VERSION:2.0",
 			"PRODID:-//GGL//Calendar//EN", "BEGIN:VEVENT", "UID:future-event", "DTSTART:20990105T120000Z",
@@ -26,12 +27,20 @@ public class CalendarServiceIntegrationTest {
 	private static int port;
 
 	@Autowired
-	private CalendarService calendarService;
+	private IntegrationRefreshService integrations;
+
+	@Autowired
+	private PublishedIntegrationData publishedData;
+
+	@Autowired
+	private ObjectMapper objectMapper;
 
 	@DynamicPropertySource
 	static void registerProperties(DynamicPropertyRegistry registry) throws IOException {
 		startServer();
-		registry.add("calendar.ics-url", () -> "http://localhost:" + port + "/calendar.ics");
+		// Exercise the actual environment fallback normalization used by
+		// IntegrationSources.
+		registry.add("calendar.ics-url", () -> "\"http://localhost:" + port + "/calendar.ics\"");
 	}
 
 	@AfterAll
@@ -42,11 +51,13 @@ public class CalendarServiceIntegrationTest {
 	}
 
 	@Test
-	public void fetchesEventsFromIcsEndpoint() {
-		List<CalendarEvent> events = calendarService.getUpcomingEvents(5);
+	void quotedEnvironmentUrlRefreshesAndPublishesCalendarEvents() throws Exception {
+		integrations.refresh(Integration.CALENDAR);
 
+		JsonNode events = objectMapper.readTree(publishedData.read(Integration.CALENDAR).orElseThrow());
 		assertEquals(1, events.size());
-		assertEquals("Termin", events.get(0).getSummary());
+		assertEquals("Termin", events.get(0).path("summary").asText());
+		assertTrue(events.get(0).path("endDate").asLong() > events.get(0).path("startDate").asLong());
 	}
 
 	private static void startServer() throws IOException {
@@ -59,9 +70,9 @@ public class CalendarServiceIntegrationTest {
 			byte[] data = ICS_DATA.getBytes(StandardCharsets.UTF_8);
 			exchange.getResponseHeaders().add("Content-Type", "text/calendar");
 			exchange.sendResponseHeaders(200, data.length);
-			java.io.OutputStream outputStream = exchange.getResponseBody();
-			outputStream.write(data);
-			outputStream.close();
+			try (var output = exchange.getResponseBody()) {
+				output.write(data);
+			}
 			exchange.close();
 		});
 		server.start();

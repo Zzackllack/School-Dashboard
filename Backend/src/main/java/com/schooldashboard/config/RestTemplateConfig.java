@@ -1,6 +1,7 @@
 package com.schooldashboard.config;
 
 import java.time.Duration;
+import org.springframework.boot.http.client.ClientHttpRequestFactoryBuilder;
 import org.springframework.boot.restclient.RestTemplateBuilder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -11,6 +12,9 @@ public class RestTemplateConfig {
 
 	@Bean
 	public RestTemplate restTemplate(RestTemplateBuilder builder) {
-		return builder.connectTimeout(Duration.ofSeconds(5)).readTimeout(Duration.ofSeconds(10)).build();
+		// Managed calendar downloads have a separate Apache client with a restricted
+		// DNS resolver.
+		return builder.requestFactoryBuilder(ClientHttpRequestFactoryBuilder.jdk())
+				.connectTimeout(Duration.ofSeconds(5)).readTimeout(Duration.ofSeconds(10)).build();
 	}
 }

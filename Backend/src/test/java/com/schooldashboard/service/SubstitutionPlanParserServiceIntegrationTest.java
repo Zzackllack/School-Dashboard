@@ -1,9 +1,11 @@
 package com.schooldashboard.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.when;
 
+import com.schooldashboard.integration.IntegrationFailure;
+import com.schooldashboard.model.ParsedPlanDocument;
 import com.schooldashboard.model.SubstitutionPlan;
 import com.schooldashboard.util.DSBMobile;
 import com.schooldashboard.util.DSBMobile.TimeTable;
@@ -20,17 +22,18 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 
-@SpringBootTest(properties = {"spring.task.scheduling.enabled=false"})
-public class SubstitutionPlanParserServiceIntegrationTest {
+@SpringBootTest(properties = "spring.task.scheduling.enabled=false")
+class SubstitutionPlanParserServiceIntegrationTest {
 
 	private static HttpServer server;
 	private static String baseUrl;
 
-	private static final String HTML = "<html>" + "<table class='info'>"
+	private static final String NEWS_HTML = "<html><table class='info'>"
 			+ "<tr class='info'><td>Nachrichten zum Tag</td></tr>"
 			+ "<tr class='info'><td>Unterrichtsfrei 4-12 Std.</td></tr>"
-			+ "<tr class='info'><td>Die Sportflächen sind gesperrt.</td></tr>" + "</table>"
-			+ "<table class='mon_list'><tr><td>Table</td></tr></table>" + "</html>";
+			+ "<tr class='info'><td>Die Sportflächen sind gesperrt.</td></tr></table>"
+			+ "<table class='mon_list'><tr class='list'><th>Klasse</th><th>Stunde</th><th>Text</th></tr>"
+			+ "</table></html>";
 
 	private static final String GROUPED_HTML = "<html><div class='mon_title'>16.09.2026 Mittwoch</div>"
 			+ "<table class='mon_list'><tr class='list'><th>Stunde</th><th>Vertreter</th><th>Fach</th>"
@@ -54,103 +57,82 @@ public class SubstitutionPlanParserServiceIntegrationTest {
 	@Autowired
 	private SubstitutionPlanParserService parserService;
 
-	@org.springframework.test.context.bean.override.mockito.MockitoBean
-	private DsbClient dsbClient;
-
-	@BeforeAll
-	public static void startServer() throws IOException {
-		server = HttpServer.create(new InetSocketAddress(0), 0);
-		server.createContext("/plan", e -> {
-			byte[] htmlBytes = HTML.getBytes(StandardCharsets.UTF_8);
-			e.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");
-			e.sendResponseHeaders(200, htmlBytes.length);
-			try (OutputStream os = e.getResponseBody()) {
-				os.write(htmlBytes);
-			}
-		});
-		server.createContext("/grouped", e -> {
-			byte[] htmlBytes = GROUPED_HTML.getBytes(StandardCharsets.UTF_8);
-			e.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");
-			e.sendResponseHeaders(200, htmlBytes.length);
-			try (OutputStream os = e.getResponseBody()) {
-				os.write(htmlBytes);
-			}
-		});
-		server.createContext("/explicit-mixed", e -> {
-			byte[] htmlBytes = EXPLICIT_MIXED_HTML.getBytes(StandardCharsets.UTF_8);
-			e.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");
-			e.sendResponseHeaders(200, htmlBytes.length);
-			try (OutputStream os = e.getResponseBody()) {
-				os.write(htmlBytes);
-			}
-		});
-		server.createContext("/grouped-invalid", e -> {
-			byte[] htmlBytes = GROUPED_INVALID_HTML.getBytes(StandardCharsets.UTF_8);
-			e.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");
-			e.sendResponseHeaders(200, htmlBytes.length);
-			try (OutputStream os = e.getResponseBody()) {
-				os.write(htmlBytes);
-			}
-		});
-		server.start();
-		baseUrl = "http://localhost:" + server.getAddress().getPort() + "/plan";
-	}
-
-	@AfterAll
-	public static void stopServer() {
-		server.stop(0);
-	}
-
-	@Test
-	public void parseFromUrlReadsNewsFromInfoTableRows() {
-		SubstitutionPlan plan = parserService.parseSubstitutionPlanFromUrl(baseUrl);
-		assertEquals(2, plan.getNews().getNewsItems().size());
-		assertEquals("Unterrichtsfrei 4-12 Std.", plan.getNews().getNewsItems().get(0));
-		assertEquals("Die Sportflächen sind gesperrt.", plan.getNews().getNewsItems().get(1));
-	}
-
-	@Test
-	public void parseFromUrlReadsGroupedRowsOverHttp() {
-		SubstitutionPlan plan = parserService
-				.parseSubstitutionPlanFromUrl(baseUrl.substring(0, baseUrl.lastIndexOf('/')) + "/grouped");
-
-		assertEquals(1, plan.getEntries().size());
-		assertEquals("8b", plan.getEntries().get(0).getClasses());
-		assertEquals("Material", plan.getEntries().get(0).getComment());
-		assertTrue(plan.getEntries().get(0).getClasses() != null);
-	}
-
 	@Autowired
 	private SubstitutionPlanService substitutionPlanService;
 
-	@Autowired
-	private DSBService dsbService;
-
-	@Test
-	public void publishPathKeepsValidExplicitRowsAfterGroupedStructuralFailure() {
-		UUID explicitUuid = UUID.randomUUID();
-		UUID groupedUuid = UUID.randomUUID();
-		when(dsbClient.getTimeTables()).thenReturn(List.of(timeTable(explicitUuid, "/explicit-mixed")))
-				.thenReturn(List.of(timeTable(groupedUuid, "/grouped-invalid")));
-
-		dsbService.clearCache();
-		substitutionPlanService.updateSubstitutionPlans();
-		assertEquals(1, substitutionPlanService.getSubstitutionPlans().size());
-		assertEquals("10a",
-				substitutionPlanService.getSubstitutionPlans().getFirst().getEntries().getFirst().getClasses());
-
-		dsbService.clearCache();
-		substitutionPlanService.updateSubstitutionPlans();
-
-		assertEquals(1, substitutionPlanService.getSubstitutionPlans().size());
-		assertEquals("10a",
-				substitutionPlanService.getSubstitutionPlans().getFirst().getEntries().getFirst().getClasses());
-		assertEquals("2",
-				substitutionPlanService.getSubstitutionPlans().getFirst().getEntries().getFirst().getPeriod());
+	@BeforeAll
+	static void startServer() throws IOException {
+		server = HttpServer.create(new InetSocketAddress(0), 0);
+		serve("/news", NEWS_HTML);
+		serve("/grouped", GROUPED_HTML);
+		serve("/explicit-mixed", EXPLICIT_MIXED_HTML);
+		serve("/grouped-invalid", GROUPED_INVALID_HTML);
+		server.createContext("/redirect", exchange -> {
+			exchange.getResponseHeaders().set("Location", "/grouped");
+			exchange.sendResponseHeaders(302, -1);
+			exchange.close();
+		});
+		server.start();
+		baseUrl = "http://localhost:" + server.getAddress().getPort();
 	}
 
-	private static TimeTable timeTable(UUID uuid, String path) {
-		String detailUrl = baseUrl.substring(0, baseUrl.lastIndexOf('/')) + path;
-		return new DSBMobile("", "").new TimeTable(uuid, "heute", "", "", detailUrl);
+	private static void serve(String path, String html) {
+		server.createContext(path, exchange -> {
+			byte[] bytes = html.getBytes(StandardCharsets.UTF_8);
+			exchange.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");
+			exchange.sendResponseHeaders(200, bytes.length);
+			try (OutputStream out = exchange.getResponseBody()) {
+				out.write(bytes);
+			}
+		});
+	}
+
+	@AfterAll
+	static void stopServer() {
+		if (server != null) {
+			server.stop(0);
+		}
+	}
+
+	@Test
+	void parsesNewsFromInfoRowsOverHttp() {
+		SubstitutionPlan plan = parserService.parseSubstitutionPlanFromUrl(baseUrl + "/news");
+		assertEquals(List.of("Unterrichtsfrei 4-12 Std.", "Die Sportflächen sind gesperrt."),
+				plan.getNews().getNewsItems());
+	}
+
+	@Test
+	void parsesGroupedRowsOverHttpAndRetainsDiagnostics() {
+		ParsedPlanDocument parsed = parserService.parsePlanDocumentFromUrl(baseUrl + "/grouped");
+
+		assertEquals("8b", parsed.getPlan().getEntries().getFirst().getClasses());
+		assertEquals("Material", parsed.getPlan().getEntries().getFirst().getComment());
+		assertEquals("VALID", parsed.getDiagnostics().getStatus().name());
+	}
+
+	@Test
+	void keepsValidExplicitRowsWhileSkippingClasslessRows() {
+		SubstitutionPlan plan = parserService.parseSubstitutionPlanFromUrl(baseUrl + "/explicit-mixed");
+
+		assertEquals(1, plan.getEntries().size());
+		assertEquals("10a", plan.getEntries().getFirst().getClasses());
+		assertEquals("2", plan.getEntries().getFirst().getPeriod());
+	}
+
+	@Test
+	void refusesRedirectsBeforeReadingAnotherTarget() {
+		assertThrows(RuntimeException.class, () -> parserService.parsePlanDocumentFromUrl(baseUrl + "/redirect"));
+	}
+
+	@Test
+	void publicationPreparationRejectsStructurallyInvalidGroupedRows() {
+		TimeTable table = new DSBMobile("", "").new TimeTable(UUID.randomUUID(), "heute", "", "",
+				baseUrl + "/grouped-invalid");
+
+		IntegrationFailure failure = assertThrows(IntegrationFailure.class,
+				() -> substitutionPlanService.prepare(List.of(table)));
+
+		assertEquals(IntegrationFailure.Code.INVALID_SOURCE_DATA, failure.code());
+		assertTrue(failure.getMessage().contains("usable data"));
 	}
 }

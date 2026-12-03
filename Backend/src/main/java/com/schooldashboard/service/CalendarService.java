@@ -1,11 +1,14 @@
 package com.schooldashboard.service;
 
-import com.schooldashboard.config.CalendarProperties;
+import com.schooldashboard.integration.IntegrationFailure;
+import com.schooldashboard.integration.IntegrationFailure.Code;
 import com.schooldashboard.model.CalendarEvent;
 import java.io.IOException;
 import java.io.StringReader;
-import java.time.Instant;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.time.DateTimeException;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
@@ -24,85 +27,85 @@ import net.fortuna.ical4j.model.property.DtEnd;
 import net.fortuna.ical4j.model.property.DtStart;
 import net.fortuna.ical4j.model.property.Location;
 import net.fortuna.ical4j.model.property.Summary;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.http.ResponseEntity;
+import org.springframework.http.HttpMethod;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 
 @Service
 public class CalendarService {
 
-	private static final Logger logger = LoggerFactory.getLogger(CalendarService.class);
+	private static final int MAX_FEED_BYTES = 2 * 1024 * 1024;
 
-	private final CalendarProperties properties;
 	private final RestTemplate restTemplate;
-	private final ApiResponseCacheService cacheService;
 
-	public CalendarService(CalendarProperties properties, RestTemplate restTemplate,
-			ApiResponseCacheService cacheService) {
-		this.properties = properties;
+	public CalendarService(RestTemplate restTemplate) {
 		this.restTemplate = restTemplate;
-		this.cacheService = cacheService;
 	}
 
-	public List<CalendarEvent> getUpcomingEvents(int limit) {
-		String calendarUrl = sanitizeUrl(properties.getIcsUrl());
-		if (calendarUrl == null || calendarUrl.isBlank()) {
-			logger.warn("Calendar ICS URL not configured (calendar.ics-url)");
-			throw new IllegalStateException("Calendar ICS URL is not configured");
-		}
-
-		logger.info("Fetching calendar ICS from {}", calendarUrl);
-		ResponseEntity<String> response = restTemplate.getForEntity(calendarUrl, String.class);
-		if (!response.getStatusCode().is2xxSuccessful()) {
-			throw new IllegalStateException(
-					"Calendar ICS response returned status " + response.getStatusCode().value());
-		}
-		if (response.getBody() == null || response.getBody().isBlank()) {
-			throw new IllegalStateException("Calendar ICS response is empty");
-		}
-
-		List<CalendarEvent> events = parseEvents(response.getBody(), Instant.now());
-		cacheService.store(ApiResponseCacheKeys.CALENDAR_EVENTS, events);
-		if (limit <= 0 || events.size() <= limit) {
-			return events;
-		}
-		return events.subList(0, limit);
-	}
-
-	private List<CalendarEvent> parseEvents(String icsData, Instant now) {
-		List<CalendarEvent> parsed = new ArrayList<>();
+	/**
+	 * The operator-provided environment URL also supports private feeds and local
+	 * test servers.
+	 */
+	public String fetchEnvironment(String url) {
 		try {
-			CalendarBuilder builder = new CalendarBuilder();
-			Calendar calendar = builder.build(new StringReader(icsData));
-			List<?> components = calendar.getComponents(net.fortuna.ical4j.model.Component.VEVENT);
-			for (Object component : components) {
-				if (!(component instanceof VEvent)) {
-					continue;
+			return restTemplate.execute(URI.create(url), HttpMethod.GET, null, response -> {
+				byte[] body = response.getBody().readNBytes(MAX_FEED_BYTES + 1);
+				if (body.length > MAX_FEED_BYTES) {
+					throw new IntegrationFailure(Code.INVALID_SOURCE_DATA);
 				}
-				VEvent event = (VEvent) component;
-				DtStart<?> startProperty = event.getDateTimeStart();
-				if (startProperty == null) {
-					continue;
-				}
-				Temporal startDate = startProperty.getDate();
-				Temporal endDate = getEndDate(event, startDate);
-				Instant startInstant = toInstant(startDate);
-				Instant endInstant = toInstant(endDate);
-				if (startInstant == null || endInstant == null) {
-					continue;
-				}
-				boolean allDay = isAllDay(startDate);
-				if (endInstant.isBefore(now)) {
-					continue;
-				}
+				return new String(body, StandardCharsets.UTF_8);
+			});
+		} catch (IntegrationFailure e) {
+			throw e;
+		} catch (RuntimeException e) {
+			// RestTemplate exceptions may contain the full URL or an upstream response
+			// body.
+			throw new IntegrationFailure(Code.SOURCE_UNAVAILABLE);
+		}
+	}
 
-				parsed.add(new CalendarEvent(getValue(event.getSummary()), getValue(event.getDescription()),
-						getValue(event.getLocation()), startInstant.toEpochMilli(), endInstant.toEpochMilli(), allDay));
+	public List<CalendarEvent> parseFeed(String data) {
+		if (data == null || data.isBlank()) {
+			throw new IntegrationFailure(Code.INVALID_SOURCE_DATA);
+		}
+		try {
+			return parseEvents(data, Instant.now());
+		} catch (IOException | ParserException | RuntimeException e) {
+			throw new IntegrationFailure(Code.INVALID_SOURCE_DATA);
+		}
+	}
+
+	private List<CalendarEvent> parseEvents(String icsData, Instant now) throws IOException, ParserException {
+		List<CalendarEvent> parsed = new ArrayList<>();
+		CalendarBuilder builder = new CalendarBuilder();
+		Calendar calendar = builder.build(new StringReader(icsData));
+		if (calendar.getVersion() == null) {
+			throw new IntegrationFailure(Code.INVALID_SOURCE_DATA);
+		}
+		List<?> components = calendar.getComponents(net.fortuna.ical4j.model.Component.VEVENT);
+		for (Object component : components) {
+			if (!(component instanceof VEvent)) {
+				continue;
 			}
-		} catch (IOException | ParserException ex) {
-			throw new IllegalStateException("Failed to parse calendar data", ex);
+			VEvent event = (VEvent) component;
+			DtStart<?> startProperty = event.getDateTimeStart();
+			if (startProperty == null) {
+				throw new IntegrationFailure(Code.INVALID_SOURCE_DATA);
+			}
+			Temporal startDate = startProperty.getDate();
+			Temporal endDate = getEndDate(event, startDate);
+			Instant startInstant = toInstant(startDate);
+			Instant endInstant = toInstant(endDate);
+			if (startInstant == null || endInstant == null || endInstant.isBefore(startInstant)) {
+				throw new IntegrationFailure(Code.INVALID_SOURCE_DATA);
+			}
+			boolean allDay = isAllDay(startDate);
+			if (endInstant.isBefore(now)) {
+				continue;
+			}
+
+			parsed.add(new CalendarEvent(getValue(event.getSummary()), getValue(event.getDescription()),
+					getValue(event.getLocation()), startInstant.toEpochMilli(), endInstant.toEpochMilli(), allDay));
 		}
 
 		parsed.sort(Comparator.comparingLong(event -> event.getStartDate()));
@@ -159,14 +162,4 @@ public class CalendarService {
 		return location == null ? "" : location.getValue();
 	}
 
-	private String sanitizeUrl(String url) {
-		if (url == null) {
-			return null;
-		}
-		String trimmed = url.trim();
-		if (trimmed.length() >= 2 && trimmed.startsWith("\"") && trimmed.endsWith("\"")) {
-			return trimmed.substring(1, trimmed.length() - 1).trim();
-		}
-		return trimmed;
-	}
 }
