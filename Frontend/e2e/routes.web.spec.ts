@@ -905,6 +905,7 @@ test("scoped integrations admin can rotate credentials and log out", async ({
   let username = "settings-admin";
   let credentialPayload: unknown;
   let logoutCsrf: string | undefined;
+  let logoutAttempts = 0;
 
   await page.route("**/api/admin/auth/me", async (route) => {
     await route.fulfill({
@@ -960,6 +961,11 @@ test("scoped integrations admin can rotate credentials and log out", async ({
   await page.route("**/api/admin/auth/logout", async (route) => {
     expect(route.request().method()).toBe("POST");
     logoutCsrf = route.request().headers()["x-csrf-token"];
+    // The first response simulates a server rejection; retry then succeeds.
+    if (logoutAttempts++ === 0) {
+      await route.fulfill({ status: 503, body: "logout unavailable" });
+      return;
+    }
     authenticated = false;
     await route.fulfill({ status: 204 });
   });
@@ -1000,11 +1006,109 @@ test("scoped integrations admin can rotate credentials and log out", async ({
   });
 
   await page.getByRole("button", { name: "Abmelden" }).click();
+  await expect(page.getByRole("alert")).toContainText(
+    "Abmeldung fehlgeschlagen",
+  );
+  await expect(page).toHaveURL(/\/admin\/integrations$/);
+  await page.getByRole("button", { name: "Abmelden" }).click();
   await expect(page).toHaveURL(/\/admin\/login$/);
   await expect(
     page.getByRole("heading", { name: "Admin Login" }),
   ).toBeVisible();
   expect(logoutCsrf).toBe("csrf-test-token");
+});
+
+test("authenticated unsupported role can log out and sign in with an admin account", async ({
+  page,
+}) => {
+  let authStatus = {
+    authenticated: true,
+    username: "teacher",
+    roles: ["ROLE_TEACHER"],
+  };
+
+  await page.route("**/api/admin/auth/me", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(authStatus),
+    });
+  });
+  await page.route("**/api/admin/auth/csrf", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        headerName: "X-CSRF-TOKEN",
+        parameterName: "_csrf",
+        token: "csrf-test-token",
+      }),
+    });
+  });
+  await page.route("**/api/admin/auth/logout", async (route) => {
+    expect(route.request().headers()["x-csrf-token"]).toBe("csrf-test-token");
+    authStatus = { authenticated: false, username: "", roles: [] };
+    await route.fulfill({ status: 204 });
+  });
+  await page.route("**/api/admin/auth/login", async (route) => {
+    expect(route.request().postDataJSON()).toEqual({
+      username: "integrations-admin",
+      password: "valid-password",
+    });
+    authStatus = {
+      authenticated: true,
+      username: "integrations-admin",
+      roles: ["ROLE_INTEGRATIONS_ADMIN"],
+    };
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(authStatus),
+    });
+  });
+  await page.route("**/api/admin/integrations", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        dsb: {
+          source: "ENVIRONMENT",
+          revision: 1,
+          lastSuccessAt: null,
+          lastAttemptAt: null,
+          status: "UNKNOWN",
+          issue: null,
+        },
+        calendar: {
+          source: "ENVIRONMENT",
+          revision: 1,
+          lastSuccessAt: null,
+          lastAttemptAt: null,
+          status: "UNKNOWN",
+          issue: null,
+        },
+        writesEnabled: true,
+      }),
+    });
+  });
+
+  await page.goto("/admin/login");
+  await expect(page).toHaveURL(/\/admin\/login$/);
+  await expect(page.getByRole("alert")).toContainText(
+    "Dieses Konto hat keinen Zugriff auf die Administration",
+  );
+  await page
+    .getByRole("button", { name: "Abmelden und anderes Konto verwenden" })
+    .click();
+  await expect(page.getByLabel("Benutzername")).toBeVisible();
+
+  await page.getByLabel("Benutzername").fill("integrations-admin");
+  await page.getByLabel("Passwort").fill("valid-password");
+  await page.getByRole("button", { name: "Anmelden" }).click();
+  await expect(page).toHaveURL(/\/admin\/integrations$/);
+  await expect(
+    page.getByRole("heading", { name: "Integrationen" }),
+  ).toBeVisible();
 });
 
 test("shows a stale notice when the last successful substitution fetch is old", async ({
@@ -1074,7 +1178,7 @@ for (const [themeId, label] of [
           lastSuccessAt: null,
           lastAttemptAt: "2026-12-03T08:30:00Z",
           status: "FAILED",
-          issue: "SOURCE_UNAVAILABLE",
+          issue: null,
         }),
       });
     });
@@ -1098,7 +1202,7 @@ for (const [themeId, label] of [
       "Aktualisierung des Vertretungsplans fehlgeschlagen",
     );
     await expect(page.getByTestId("substitution-status-banner")).toContainText(
-      "Quelle ist derzeit nicht erreichbar",
+      "Die zuletzt geladenen Pläne bleiben sichtbar.",
     );
     await expect(page.getByText("Vertretungspläne").first()).toBeVisible();
     await expect(page.getByText("Schmidt").first()).toBeVisible();

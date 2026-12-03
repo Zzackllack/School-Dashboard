@@ -45,6 +45,8 @@ export function AdminIntegrationsPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
+  const [logoutError, setLogoutError] = useState<string | null>(null);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [dsbUsername, setDsbUsername] = useState("");
   const [dsbPassword, setDsbPassword] = useState("");
   const [calendarUrl, setCalendarUrl] = useState("");
@@ -160,12 +162,16 @@ export function AdminIntegrationsPage() {
   }
 
   async function handleLogout() {
+    setLogoutError(null);
+    setIsLoggingOut(true);
     try {
       await adminLogout();
+      window.location.href = "/admin/login";
     } catch {
-      // Continue to login if logout confirmation fails.
+      setLogoutError("Abmeldung fehlgeschlagen. Bitte erneut versuchen.");
+    } finally {
+      setIsLoggingOut(false);
     }
-    window.location.href = "/admin/login";
   }
 
   const writesDisabled = !settings?.writesEnabled;
@@ -206,12 +212,22 @@ export function AdminIntegrationsPage() {
                 className="rounded-md border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
                 type="button"
                 onClick={() => void handleLogout()}
+                disabled={isLoggingOut}
               >
-                Abmelden
+                {isLoggingOut ? "Melde ab…" : "Abmelden"}
               </button>
             </nav>
           </div>
         </header>
+
+        {logoutError ? (
+          <p
+            role="alert"
+            className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"
+          >
+            {logoutError}
+          </p>
+        ) : null}
 
         {settings && writesDisabled && !loading ? (
           <p className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">

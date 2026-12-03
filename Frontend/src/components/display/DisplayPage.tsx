@@ -48,11 +48,6 @@ export function DisplayPage({ themeId }: DisplayPageProps) {
 }
 
 const STALE_AFTER_MS = 15 * 60 * 1000;
-const ISSUE_LABELS: Record<string, string> = {
-  SOURCE_UNAVAILABLE: "Die Quelle ist derzeit nicht erreichbar.",
-  DSB_AUTH_REJECTED: "Die Anmeldung an der Quelle ist fehlgeschlagen.",
-  INVALID_SOURCE_DATA: "Die Quelle hat ungültige Daten geliefert.",
-};
 
 function getSubstitutionStatusMessage(
   status: IntegrationStatusResponse | null | undefined,
@@ -65,7 +60,6 @@ function getSubstitutionStatusMessage(
   if (status?.status !== "FAILED" && !isStale && !statusUnavailable)
     return null;
 
-  const issue = status?.issue ? ISSUE_LABELS[status.issue] : undefined;
   const lastSuccessLabel = hasLastSuccess
     ? `Letzter erfolgreicher Abruf: ${new Date(lastSuccessMs).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}.`
     : "Zeitpunkt des letzten erfolgreichen Abrufs unbekannt.";
@@ -79,6 +73,6 @@ function getSubstitutionStatusMessage(
 
   return {
     title,
-    detail: `${issue ?? "Die zuletzt geladenen Pläne bleiben sichtbar."} ${lastSuccessLabel}`,
+    detail: `Die zuletzt geladenen Pläne bleiben sichtbar. ${lastSuccessLabel}`,
   };
 }

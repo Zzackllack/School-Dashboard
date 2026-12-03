@@ -1,7 +1,11 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { adminLogin, getAdminAuthStatus } from "#/lib/api/displays";
+import {
+  adminLogin,
+  adminLogout,
+  getAdminAuthStatus,
+} from "#/lib/api/displays";
 
 export const Route = createFileRoute("/admin/login")({
   component: AdminLoginPage,
@@ -12,6 +16,8 @@ function AdminLoginPage() {
   const [username, setUsername] = useState("");
   const [password, setPasswordValue] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [hasUnsupportedRole, setHasUnsupportedRole] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
@@ -19,11 +25,20 @@ function AdminLoginPage() {
 
     async function checkAuth() {
       const authStatus = await getAdminAuthStatus();
-      if (!cancelled && authStatus.authenticated) {
+      if (
+        !cancelled &&
+        authStatus.authenticated &&
+        hasAdminRole(authStatus.roles)
+      ) {
         await navigate({
           to: getAdminHome(authStatus.roles),
           replace: true,
         });
+      } else if (!cancelled && authStatus.authenticated) {
+        setHasUnsupportedRole(true);
+        setErrorMessage(
+          "Dieses Konto hat keinen Zugriff auf die Administration. Melde dich ab, um ein anderes Konto zu verwenden.",
+        );
       }
     }
 
@@ -46,6 +61,14 @@ function AdminLoginPage() {
         return;
       }
 
+      if (!hasAdminRole(authStatus.roles)) {
+        setHasUnsupportedRole(true);
+        setErrorMessage(
+          "Dieses Konto hat keinen Zugriff auf die Administration. Melde dich ab, um ein anderes Konto zu verwenden.",
+        );
+        return;
+      }
+
       await navigate({ to: getAdminHome(authStatus.roles), replace: true });
     } catch (error) {
       setErrorMessage(
@@ -55,6 +78,21 @@ function AdminLoginPage() {
       );
     } finally {
       setIsSubmitting(false);
+    }
+  }
+
+  async function handleLogout() {
+    setErrorMessage(null);
+    setIsLoggingOut(true);
+    try {
+      await adminLogout();
+      setHasUnsupportedRole(false);
+      setUsername("");
+      setPasswordValue("");
+    } catch {
+      setErrorMessage("Abmeldung fehlgeschlagen. Bitte erneut versuchen.");
+    } finally {
+      setIsLoggingOut(false);
     }
   }
 
@@ -78,6 +116,7 @@ function AdminLoginPage() {
               placeholder="Benutzername"
               required
               autoComplete="username"
+              disabled={hasUnsupportedRole}
             />
           </label>
 
@@ -93,18 +132,35 @@ function AdminLoginPage() {
               type="password"
               required
               autoComplete="current-password"
+              disabled={hasUnsupportedRole}
             />
           </label>
 
           {errorMessage ? (
-            <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
+            <p
+              role="alert"
+              className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700"
+            >
               {errorMessage}
             </p>
           ) : null}
 
+          {hasUnsupportedRole ? (
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              disabled={isLoggingOut}
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {isLoggingOut
+                ? "Melde ab…"
+                : "Abmelden und anderes Konto verwenden"}
+            </button>
+          ) : null}
+
           <button
             type="submit"
-            disabled={isSubmitting}
+            disabled={isSubmitting || hasUnsupportedRole}
             className="inline-flex items-center rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {isSubmitting ? "Prüfe Zugang..." : "Anmelden"}
@@ -121,4 +177,10 @@ function getAdminHome(
   return roles.includes("ROLE_ADMIN")
     ? "/admin/displays"
     : "/admin/integrations";
+}
+
+function hasAdminRole(roles: string[]) {
+  return (
+    roles.includes("ROLE_ADMIN") || roles.includes("ROLE_INTEGRATIONS_ADMIN")
+  );
 }
