@@ -1,5 +1,6 @@
 package com.schooldashboard.service;
 
+import com.schooldashboard.integration.CalendarFetchExecutor;
 import com.schooldashboard.integration.IntegrationFailure;
 import com.schooldashboard.integration.IntegrationFailure.Code;
 import com.schooldashboard.model.CalendarEvent;
@@ -22,6 +23,8 @@ import java.time.temporal.Temporal;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeoutException;
 import net.fortuna.ical4j.data.CalendarBuilder;
 import net.fortuna.ical4j.data.ParserException;
 import net.fortuna.ical4j.model.Calendar;
@@ -48,6 +51,8 @@ import org.apache.hc.core5.http.HttpResponse;
 import org.apache.hc.core5.http.ProtocolException;
 import org.apache.hc.core5.http.protocol.HttpContext;
 import org.apache.hc.core5.util.Timeout;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -58,13 +63,21 @@ public class CalendarService {
 	private static final Duration RESPONSE_TIMEOUT = Duration.ofSeconds(5);
 
 	private final CloseableHttpClient httpClient;
+	private final Duration fetchTimeout;
+	private final CalendarFetchExecutor requestExecutor = new CalendarFetchExecutor("environment-calendar-fetch");
 
-	public CalendarService() {
-		this(createHttpClient());
+	@Autowired
+	public CalendarService(@Value("${integrations.calendar-environment-timeout-ms:15000}") long fetchTimeoutMs) {
+		this(createHttpClient(), Duration.ofMillis(fetchTimeoutMs));
 	}
 
 	CalendarService(CloseableHttpClient httpClient) {
+		this(httpClient, Duration.ofSeconds(15));
+	}
+
+	private CalendarService(CloseableHttpClient httpClient, Duration fetchTimeout) {
 		this.httpClient = httpClient;
+		this.fetchTimeout = fetchTimeout;
 	}
 
 	/**
@@ -72,41 +85,49 @@ public class CalendarService {
 	 * test servers.
 	 */
 	public String fetchEnvironment(String url) {
-		HttpGet request = null;
 		try {
 			URI uri = URI.create(url);
-			request = new HttpGet(uri);
+			HttpGet request = new HttpGet(uri);
 			request.setConfig(requestConfig());
-			HttpHost target = new HttpHost(uri.getScheme(), uri.getHost(), uri.getPort());
-			try (ClassicHttpResponse response = httpClient.executeOpen(target, request, HttpClientContext.create())) {
-				if (response.getCode() < 200 || response.getCode() >= 300) {
+			return requestExecutor.execute(request, () -> readEnvironmentFeed(uri, request), fetchTimeout);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new IntegrationFailure(Code.SOURCE_UNAVAILABLE);
+		} catch (ExecutionException e) {
+			if (e.getCause() instanceof IntegrationFailure failure) {
+				throw new IntegrationFailure(failure.code());
+			}
+			throw new IntegrationFailure(Code.SOURCE_UNAVAILABLE);
+		} catch (TimeoutException | RuntimeException e) {
+			throw new IntegrationFailure(Code.SOURCE_UNAVAILABLE);
+		}
+	}
+
+	private String readEnvironmentFeed(URI uri, HttpGet request) throws IOException {
+		HttpHost target = new HttpHost(uri.getScheme(), uri.getHost(), uri.getPort());
+		try (ClassicHttpResponse response = httpClient.executeOpen(target, request, HttpClientContext.create())) {
+			if (response.getCode() < 200 || response.getCode() >= 300) {
+				request.cancel();
+				throw new IntegrationFailure(Code.SOURCE_UNAVAILABLE);
+			}
+			var entity = response.getEntity();
+			if (entity == null) {
+				return "";
+			}
+			try (InputStream body = entity.getContent()) {
+				byte[] bytes;
+				try {
+					bytes = body.readNBytes(MAX_FEED_BYTES + 1);
+				} catch (IOException e) {
 					request.cancel();
-					throw new IntegrationFailure(Code.SOURCE_UNAVAILABLE);
+					throw e;
 				}
-				if (response.getEntity() == null) {
-					return "";
+				if (bytes.length > MAX_FEED_BYTES) {
+					request.cancel();
+					throw new IntegrationFailure(Code.INVALID_SOURCE_DATA);
 				}
-				try (InputStream body = response.getEntity().getContent()) {
-					byte[] bytes = body.readNBytes(MAX_FEED_BYTES + 1);
-					if (bytes.length > MAX_FEED_BYTES) {
-						request.cancel();
-						throw new IntegrationFailure(Code.INVALID_SOURCE_DATA);
-					}
-					return new String(bytes, StandardCharsets.UTF_8);
-				}
+				return new String(bytes, StandardCharsets.UTF_8);
 			}
-		} catch (IntegrationFailure e) {
-			throw e;
-		} catch (RuntimeException e) {
-			if (request != null) {
-				request.cancel();
-			}
-			throw new IntegrationFailure(Code.SOURCE_UNAVAILABLE);
-		} catch (IOException e) {
-			if (request != null) {
-				request.cancel();
-			}
-			throw new IntegrationFailure(Code.SOURCE_UNAVAILABLE);
 		}
 	}
 
@@ -128,6 +149,7 @@ public class CalendarService {
 
 	@PreDestroy
 	void close() throws IOException {
+		requestExecutor.close();
 		httpClient.close();
 	}
 

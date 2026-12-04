@@ -22,6 +22,7 @@ import org.apache.hc.core5.http.HttpEntity;
 import org.apache.hc.core5.http.HttpHost;
 import org.apache.hc.core5.http.message.BasicClassicHttpResponse;
 import org.apache.hc.core5.http.protocol.HttpContext;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -33,13 +34,22 @@ class CalendarServiceTest {
 			"BEGIN:VEVENT", "UID:past-event", "DTSTART;VALUE=DATE:20000101", "DTEND;VALUE=DATE:20000102", "SUMMARY:Alt",
 			"END:VEVENT", "END:VCALENDAR") + "\r\n";
 
+	private CalendarService service;
+
+	@AfterEach
+	void closeClient() throws IOException {
+		if (service != null) {
+			service.close();
+		}
+	}
+
 	@Test
 	void fetchesAndParsesEnvironmentFeed() throws Exception {
 		CloseableHttpClient client = mock(CloseableHttpClient.class);
 		ClassicHttpResponse response = response(200, new ByteArrayInputStream(ICS_DATA.getBytes()));
 		when(client.executeOpen(any(HttpHost.class), any(ClassicHttpRequest.class), any(HttpContext.class)))
 				.thenReturn(response);
-		CalendarService service = new CalendarService(client);
+		service = new CalendarService(client);
 
 		String feed = service.fetchEnvironment("http://localhost/calendar.ics");
 		List<CalendarEvent> events = service.parseFeed(feed);
@@ -62,7 +72,7 @@ class CalendarServiceTest {
 		};
 		when(client.executeOpen(any(HttpHost.class), any(ClassicHttpRequest.class), any(HttpContext.class)))
 				.thenReturn(response);
-		CalendarService service = new CalendarService(client);
+		service = new CalendarService(client);
 
 		IntegrationFailure failure = assertThrows(IntegrationFailure.class,
 				() -> service.fetchEnvironment("http://localhost/private-calendar.ics"));
@@ -82,7 +92,7 @@ class CalendarServiceTest {
 		response.setEntity(entity);
 		when(client.executeOpen(any(HttpHost.class), any(ClassicHttpRequest.class), any(HttpContext.class)))
 				.thenReturn(response);
-		CalendarService service = new CalendarService(client);
+		service = new CalendarService(client);
 
 		IntegrationFailure failure = assertThrows(IntegrationFailure.class,
 				() -> service.fetchEnvironment("http://localhost/calendar.ics"));
@@ -96,7 +106,7 @@ class CalendarServiceTest {
 
 	@Test
 	void malformedFeedIsReportedAsInvalidSourceData() {
-		CalendarService service = new CalendarService(mock(CloseableHttpClient.class));
+		service = new CalendarService(mock(CloseableHttpClient.class));
 		IntegrationFailure failure = assertThrows(IntegrationFailure.class, () -> service.parseFeed("not an ics feed"));
 		assertEquals(IntegrationFailure.Code.INVALID_SOURCE_DATA, failure.code());
 	}

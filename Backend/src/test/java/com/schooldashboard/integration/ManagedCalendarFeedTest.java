@@ -175,17 +175,17 @@ class ManagedCalendarFeedTest {
 		CountDownLatch releaseBlocker = new CountDownLatch(1);
 		ThreadPoolExecutor executor = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
 				new ArrayBlockingQueue<>(1));
-		executor.execute(() -> {
-			blockerStarted.countDown();
-			try {
-				releaseBlocker.await();
-			} catch (InterruptedException exception) {
-				Thread.currentThread().interrupt();
-			}
-		});
-		assertTrue(blockerStarted.await(2, TimeUnit.SECONDS));
-		ManagedCalendarFeed feed = feed("calendar.example", client, Duration.ofMillis(50), executor);
 		try {
+			executor.execute(() -> {
+				blockerStarted.countDown();
+				try {
+					releaseBlocker.await();
+				} catch (InterruptedException exception) {
+					Thread.currentThread().interrupt();
+				}
+			});
+			assertTrue(blockerStarted.await(2, TimeUnit.SECONDS));
+			ManagedCalendarFeed feed = feed("calendar.example", client, Duration.ofMillis(50), executor);
 			ManagedCalendarFeed.FeedException exception = assertThrows(ManagedCalendarFeed.FeedException.class,
 					() -> feed.fetch("https://calendar.example/feed.ics"));
 
@@ -195,6 +195,7 @@ class ManagedCalendarFeedTest {
 					any(HttpContext.class));
 		} finally {
 			releaseBlocker.countDown();
+			executor.shutdownNow();
 		}
 	}
 

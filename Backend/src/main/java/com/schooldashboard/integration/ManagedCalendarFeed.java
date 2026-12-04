@@ -15,11 +15,8 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.Future;
 import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
 
@@ -66,7 +63,7 @@ public class ManagedCalendarFeed {
 	private final Set<String> allowedHosts;
 	private final CloseableHttpClient httpClient;
 	private final Duration requestTimeout;
-	private final ThreadPoolExecutor requestExecutor;
+	private final CalendarFetchExecutor requestExecutor;
 
 	@Autowired
 	public ManagedCalendarFeed(@Value("${integrations.calendar-allowed-hosts:}") String allowedHosts) {
@@ -74,27 +71,24 @@ public class ManagedCalendarFeed {
 		DnsResolver resolver = createDnsResolver(this.allowedHosts);
 		this.httpClient = createHttpClient(resolver);
 		this.requestTimeout = REQUEST_TIMEOUT;
-		this.requestExecutor = newRequestExecutor();
+		this.requestExecutor = new CalendarFetchExecutor("managed-calendar-fetch");
 	}
 
 	ManagedCalendarFeed(String allowedHosts, CloseableHttpClient httpClient, Duration requestTimeout) {
-		this(allowedHosts, httpClient, requestTimeout, newRequestExecutor());
+		this(allowedHosts, httpClient, requestTimeout, new CalendarFetchExecutor("managed-calendar-fetch"));
 	}
 
 	ManagedCalendarFeed(String allowedHosts, CloseableHttpClient httpClient, Duration requestTimeout,
 			ThreadPoolExecutor requestExecutor) {
+		this(allowedHosts, httpClient, requestTimeout, new CalendarFetchExecutor(requestExecutor));
+	}
+
+	private ManagedCalendarFeed(String allowedHosts, CloseableHttpClient httpClient, Duration requestTimeout,
+			CalendarFetchExecutor requestExecutor) {
 		this.allowedHosts = parseAllowedHosts(allowedHosts);
 		this.httpClient = httpClient;
 		this.requestTimeout = requestTimeout;
 		this.requestExecutor = requestExecutor;
-	}
-
-	private static ThreadPoolExecutor newRequestExecutor() {
-		return new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(1), runnable -> {
-			Thread thread = new Thread(runnable, "managed-calendar-fetch");
-			thread.setDaemon(true);
-			return thread;
-		}, new ThreadPoolExecutor.AbortPolicy());
 	}
 
 	/**
@@ -107,23 +101,11 @@ public class ManagedCalendarFeed {
 		HttpGet request = new HttpGet(uri);
 		request.setConfig(requestConfig());
 
-		Future<String> response = null;
 		try {
-			response = requestExecutor.submit(() -> executeRequest(uri, request));
-			return response.get(requestTimeout.toMillis(), TimeUnit.MILLISECONDS);
+			return requestExecutor.execute(request, () -> executeRequest(uri, request), requestTimeout);
 		} catch (TimeoutException exception) {
-			request.cancel();
-			if (response != null) {
-				response.cancel(true);
-				requestExecutor.remove((Runnable) response);
-			}
 			throw failure(Reason.UNAVAILABLE);
 		} catch (InterruptedException exception) {
-			request.cancel();
-			if (response != null) {
-				response.cancel(true);
-				requestExecutor.remove((Runnable) response);
-			}
 			Thread.currentThread().interrupt();
 			throw failure(Reason.UNAVAILABLE);
 		} catch (ExecutionException exception) {
@@ -168,7 +150,7 @@ public class ManagedCalendarFeed {
 
 	@PreDestroy
 	void close() throws IOException {
-		requestExecutor.shutdownNow();
+		requestExecutor.close();
 		httpClient.close();
 	}
 
