@@ -1,159 +1,152 @@
 package com.schooldashboard.service;
 
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 
+import com.schooldashboard.integration.IntegrationFailure;
 import com.schooldashboard.model.ParsedPlanDocument;
 import com.schooldashboard.model.PlanParseDiagnostics;
 import com.schooldashboard.model.SubstitutionEntry;
 import com.schooldashboard.model.SubstitutionPlan;
 import com.schooldashboard.util.DSBMobile;
 import com.schooldashboard.util.DSBMobile.TimeTable;
-import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-public class SubstitutionPlanServiceTest {
+class SubstitutionPlanServiceTest {
 
-	private DSBService dsbService;
 	private SubstitutionPlanParserService parser;
 	private SubstitutionPlanPersistenceService persistence;
-	private ApiResponseCacheService cacheService;
 	private SubstitutionPlanService service;
 
 	@BeforeEach
-	public void setup() {
-		dsbService = mock(DSBService.class);
+	void setUp() {
 		parser = mock(SubstitutionPlanParserService.class);
 		persistence = mock(SubstitutionPlanPersistenceService.class);
-		cacheService = mock(ApiResponseCacheService.class);
-		service = new SubstitutionPlanService(dsbService, parser, persistence, cacheService);
-	}
-
-	private TimeTable tt(UUID uuid, String group, String detail) {
-		return new DSBMobile("", " ").new TimeTable(uuid, group, "", "", detail);
+		service = new SubstitutionPlanService(parser, persistence);
 	}
 
 	@Test
-	public void updateSubstitutionPlansCombinesAndSorts() {
-		UUID u1 = UUID.randomUUID();
-		UUID u2 = UUID.randomUUID();
-		List<TimeTable> tables = Arrays.asList(tt(u1, "heute", "u1-1"), tt(u1, "heute", "u1-2"),
-				tt(u2, "morgen", "u2"));
-		when(dsbService.getTimeTables()).thenReturn(tables);
-
-		SubstitutionPlan p1 = meaningfulPlan("d1", "1");
-		p1.setTitle("t1");
-		p1.getNews().addNewsItem("n1");
-		SubstitutionPlan p2 = meaningfulPlan("d1", "2");
-		p2.setTitle("t2");
-		p2.getNews().addNewsItem("n1");
-		p2.getNews().addNewsItem("n2");
-		SubstitutionPlan p3 = meaningfulPlan("d2", "3");
-		p3.setTitle("t3");
-
-		when(parser.parsePlanDocumentFromUrl("u1-1")).thenReturn(parsed(p1));
-		when(parser.parsePlanDocumentFromUrl("u1-2")).thenReturn(parsed(p2));
-		when(parser.parsePlanDocumentFromUrl("u2")).thenReturn(parsed(p3));
-
-		service.updateSubstitutionPlans();
-
-		List<SubstitutionPlan> result = service.getSubstitutionPlans();
-		assertEquals(2, result.size());
-		SubstitutionPlan first = result.get(0);
-		assertEquals(1, first.getSortPriority());
-		assertEquals(2, first.getEntries().size());
-		assertEquals(2, first.getNews().getNewsItems().size());
-		SubstitutionPlan second = result.get(1);
-		assertEquals(2, second.getSortPriority());
-
-		verify(cacheService).store(eq(ApiResponseCacheKeys.SUBSTITUTION_PLANS), any());
-	}
-
-	@Test
-	public void updateContinuesOnParserError() {
-		UUID u1 = UUID.randomUUID();
-		when(dsbService.getTimeTables()).thenReturn(List.of(tt(u1, "heute", "u")));
-		when(parser.parsePlanDocumentFromUrl("u")).thenThrow(new RuntimeException("err"));
-		service.updateSubstitutionPlans();
-		assertTrue(service.getSubstitutionPlans().isEmpty());
-		verify(cacheService, never()).store(eq(ApiResponseCacheKeys.SUBSTITUTION_PLANS), any());
-	}
-
-	@Test
-	public void invalidRefreshKeepsPreviouslyPublishedPlansAndCache() {
-		UUID validUuid = UUID.randomUUID();
-		UUID invalidUuid = UUID.randomUUID();
-		when(dsbService.getTimeTables()).thenReturn(List.of(tt(validUuid, "heute", "valid")))
-				.thenReturn(List.of(tt(invalidUuid, "heute", "unsupported")));
-
-		SubstitutionPlan validPlan = meaningfulPlan("valid-date", "1");
-		when(parser.parsePlanDocumentFromUrl("valid")).thenReturn(parsed(validPlan));
-		when(parser.parsePlanDocumentFromUrl("unsupported"))
-				.thenReturn(new ParsedPlanDocument(new SubstitutionPlan(), "<html></html>", unsupportedDiagnostics()));
-
-		service.updateSubstitutionPlans();
-		service.updateSubstitutionPlans();
-
-		assertEquals(List.of(validPlan), service.getSubstitutionPlans());
-		verify(cacheService, times(1)).store(eq(ApiResponseCacheKeys.SUBSTITUTION_PLANS), any());
-	}
-
-	@Test
-	public void mergesPagesInDeterministicPageOrder() {
+	void prepareCombinesPagesInStableOrderAndDeduplicatesNews() {
 		UUID uuid = UUID.randomUUID();
-		when(dsbService.getTimeTables())
-				.thenReturn(List.of(tt(uuid, "heute", "page-2.html"), tt(uuid, "heute", "page-1.html")));
+		TimeTable pageOne = timetable(uuid, "heute", "https://source/page-1.html");
+		TimeTable pageTwo = timetable(uuid, "heute", "https://source/page-2.html");
+		when(parser.parsePlanDocumentFromUrl(pageOne.getDetail(), 7_500)).thenReturn(parsed(plan("1", "announcement")));
+		when(parser.parsePlanDocumentFromUrl(pageTwo.getDetail(), 7_500)).thenReturn(parsed(plan("2", "announcement")));
 
-		SubstitutionPlan pageOne = meaningfulPlan("date", "1");
-		SubstitutionPlan pageTwo = meaningfulPlan("date", "2");
-		when(parser.parsePlanDocumentFromUrl("page-1.html")).thenReturn(parsed(pageOne));
-		when(parser.parsePlanDocumentFromUrl("page-2.html")).thenReturn(parsed(pageTwo));
+		SubstitutionPlanService.PreparedPlans prepared = service.prepare(List.of(pageTwo, pageOne));
 
-		service.updateSubstitutionPlans();
-
+		assertEquals(1, prepared.plans().size());
 		assertEquals(List.of("1", "2"),
-				service.getSubstitutionPlans().get(0).getEntries().stream().map(entry -> entry.getPeriod()).toList());
-		verify(parser).parsePlanDocumentFromUrl("page-1.html");
-		verify(parser).parsePlanDocumentFromUrl("page-2.html");
+				prepared.plans().getFirst().getEntries().stream().map(SubstitutionEntry::getPeriod).toList());
+		assertEquals(List.of("announcement"), prepared.plans().getFirst().getNews().getNewsItems());
+		verify(persistence, never()).store(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+				org.mockito.ArgumentMatchers.any());
 	}
 
 	@Test
-	public void incompleteAdvertisedPageSetIsNotPublished() {
-		UUID uuid = UUID.randomUUID();
-		when(dsbService.getTimeTables()).thenReturn(List.of(tt(uuid, "heute", "page-1.html")));
-		when(parser.parsePlanDocumentFromUrl("page-1.html")).thenReturn(
-				new ParsedPlanDocument(meaningfulPlan("date", "1"), "<html></html>", validDiagnostics(1, 2)));
+	void prepareSortsTodayBeforeTomorrow() {
+		UUID todayId = UUID.randomUUID();
+		UUID tomorrowId = UUID.randomUUID();
+		TimeTable today = timetable(todayId, "heute", "https://source/today.html");
+		TimeTable tomorrow = timetable(tomorrowId, "morgen", "https://source/tomorrow.html");
+		when(parser.parsePlanDocumentFromUrl(today.getDetail(), 7_500)).thenReturn(parsed(plan("1", null)));
+		when(parser.parsePlanDocumentFromUrl(tomorrow.getDetail(), 7_500)).thenReturn(parsed(plan("2", null)));
 
-		service.updateSubstitutionPlans();
+		var prepared = service.prepare(List.of(tomorrow, today));
 
-		assertTrue(service.getSubstitutionPlans().isEmpty());
-		verify(cacheService, never()).store(eq(ApiResponseCacheKeys.SUBSTITUTION_PLANS), any());
+		assertEquals(1, prepared.plans().get(0).getSortPriority());
+		assertEquals(2, prepared.plans().get(1).getSortPriority());
 	}
 
-	private SubstitutionPlan meaningfulPlan(String date, String period) {
-		SubstitutionPlan plan = new SubstitutionPlan(date, "title");
+	@Test
+	void rejectsIncompleteAdvertisedPageSet() {
+		UUID uuid = UUID.randomUUID();
+		TimeTable page = timetable(uuid, "heute", "https://source/page-1.html");
+		when(parser.parsePlanDocumentFromUrl(page.getDetail(), 7_500))
+				.thenReturn(new ParsedPlanDocument(plan("1", null), "<html></html>", diagnostics(1, 2)));
+
+		IntegrationFailure failure = assertThrows(IntegrationFailure.class, () -> service.prepare(List.of(page)));
+
+		assertEquals(IntegrationFailure.Code.INVALID_SOURCE_DATA, failure.code());
+	}
+
+	@Test
+	void rejectsAParseThatFinishesAfterTheDetailDeadline() {
+		UUID uuid = UUID.randomUUID();
+		TimeTable page = timetable(uuid, "heute", "https://source/page.html");
+		SubstitutionPlanService shortBudgetService = new SubstitutionPlanService(parser, persistence, 40);
+		when(parser.parsePlanDocumentFromUrl(eq(page.getDetail()), anyInt())).thenAnswer(invocation -> {
+			Thread.sleep(80);
+			return parsed(plan("1", null));
+		});
+
+		IntegrationFailure failure = assertThrows(IntegrationFailure.class,
+				() -> shortBudgetService.prepare(List.of(page)));
+
+		assertEquals(IntegrationFailure.Code.SOURCE_UNAVAILABLE, failure.code());
+	}
+
+	@Test
+	void rejectsUnsupportedDocumentAndEmptyDownload() {
+		UUID uuid = UUID.randomUUID();
+		TimeTable page = timetable(uuid, "heute", "https://source/page.html");
+		when(parser.parsePlanDocumentFromUrl(page.getDetail(), 7_500))
+				.thenReturn(new ParsedPlanDocument(new SubstitutionPlan(), "<html></html>",
+						new PlanParseDiagnostics(PlanParseDiagnostics.Format.UNSUPPORTED,
+								PlanParseDiagnostics.Status.UNSUPPORTED, List.of(), List.of(), 0, 0, 0, 0, 0, null,
+								null)));
+
+		assertEquals(IntegrationFailure.Code.INVALID_SOURCE_DATA,
+				assertThrows(IntegrationFailure.class, () -> service.prepare(List.of(page))).code());
+		assertEquals(IntegrationFailure.Code.INVALID_SOURCE_DATA,
+				assertThrows(IntegrationFailure.class, () -> service.prepare(List.of())).code());
+	}
+
+	@Test
+	void archiveStoresRawSourcePagesAfterPublication() {
+		UUID uuid = UUID.randomUUID();
+		TimeTable page = timetable(uuid, "heute", "https://source/page.html");
+		ParsedPlanDocument document = parsed(plan("1", null));
+		when(parser.parsePlanDocumentFromUrl(page.getDetail(), 7_500)).thenReturn(document);
+		var prepared = service.prepare(List.of(page));
+
+		service.archive(prepared);
+
+		verify(persistence).store(page, document.getPlan(), document.getRawHtml());
+	}
+
+	private TimeTable timetable(UUID uuid, String group, String detail) {
+		return new DSBMobile("", "").new TimeTable(uuid, group, "", "", detail);
+	}
+
+	private SubstitutionPlan plan(String period, String news) {
+		SubstitutionPlan plan = new SubstitutionPlan("date", "title");
 		SubstitutionEntry entry = new SubstitutionEntry();
 		entry.setClasses("10a");
 		entry.setPeriod(period);
 		plan.addEntry(entry);
+		if (news != null) {
+			plan.getNews().addNewsItem(news);
+		}
 		return plan;
 	}
 
-	private PlanParseDiagnostics unsupportedDiagnostics() {
-		return new PlanParseDiagnostics(PlanParseDiagnostics.Format.UNSUPPORTED,
-				PlanParseDiagnostics.Status.UNSUPPORTED, List.of("unknown"), List.of("unknown"), 1, 0, 1, 0, 1, null,
-				null);
-	}
-
-	private PlanParseDiagnostics validDiagnostics(int pageNumber, int pageCount) {
-		return new PlanParseDiagnostics(PlanParseDiagnostics.Format.GROUPED, PlanParseDiagnostics.Status.VALID,
-				List.of("stunde", "text"), List.of(), 2, 1, 1, 1, 0, pageNumber, pageCount);
-	}
-
 	private ParsedPlanDocument parsed(SubstitutionPlan plan) {
-		return new ParsedPlanDocument(plan, "<html></html>");
+		return new ParsedPlanDocument(plan, "<html>source</html>");
+	}
+
+	private PlanParseDiagnostics diagnostics(int page, int count) {
+		return new PlanParseDiagnostics(PlanParseDiagnostics.Format.GROUPED, PlanParseDiagnostics.Status.VALID,
+				List.of("stunde", "text"), List.of(), 2, 1, 1, 1, 0, page, count);
 	}
 }

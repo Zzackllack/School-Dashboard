@@ -1,5 +1,7 @@
 package com.schooldashboard.service;
 
+import com.schooldashboard.integration.IntegrationFailure;
+import com.schooldashboard.integration.IntegrationFailure.Code;
 import com.schooldashboard.model.ParsedPlanDocument;
 import com.schooldashboard.model.PlanParseDiagnostics;
 import com.schooldashboard.model.SubstitutionEntry;
@@ -9,6 +11,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -21,8 +24,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.cache.annotation.CacheEvict;
-import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -32,80 +34,54 @@ public class SubstitutionPlanService {
 	private static final Pattern PAGE_IN_NAME_PATTERN = Pattern.compile("(?i)(?:seite|page)[-_ ]*(\\d+)");
 	private static final Pattern TRAILING_PAGE_PATTERN = Pattern.compile("(\\d+)(?=\\.html?(?:$|[?#]))");
 
-	private final DSBService dsbService;
+	private static final int MAX_DOCUMENTS = 32;
+	private static final int DETAIL_BUDGET_MS = 20_000;
+
 	private final SubstitutionPlanParserService parserService;
 	private final SubstitutionPlanPersistenceService persistenceService;
-	private final ApiResponseCacheService cacheService;
-	private volatile List<SubstitutionPlan> latestPlans = List.of();
+	private final int detailBudgetMs;
 
-	public SubstitutionPlanService(DSBService dsbService, SubstitutionPlanParserService parserService,
-			SubstitutionPlanPersistenceService persistenceService, ApiResponseCacheService cacheService) {
-		this.dsbService = dsbService;
-		this.parserService = parserService;
-		this.persistenceService = persistenceService;
-		this.cacheService = cacheService;
+	@Autowired
+	public SubstitutionPlanService(SubstitutionPlanParserService parserService,
+			SubstitutionPlanPersistenceService persistenceService) {
+		this(parserService, persistenceService, DETAIL_BUDGET_MS);
 	}
 
-	/** Gets the latest validated substitution plans. */
-	public List<SubstitutionPlan> getSubstitutionPlans() {
-		return latestPlans;
+	SubstitutionPlanService(SubstitutionPlanParserService parserService,
+			SubstitutionPlanPersistenceService persistenceService, int detailBudgetMs) {
+		this.parserService = parserService;
+		this.persistenceService = persistenceService;
+		this.detailBudgetMs = detailBudgetMs;
 	}
 
 	/**
-	 * Fetches, validates, and atomically publishes the latest substitution plans.
-	 * The scheduled refresh keeps the previous response when any source group is
-	 * structurally invalid or incomplete.
+	 * Validates the whole download before any published plans or settings can
+	 * change.
 	 */
-	@Scheduled(fixedRate = 300000)
-	@CacheEvict(value = "substitutionPlans", allEntries = true)
-	public void updateSubstitutionPlans() {
-		long startTime = System.currentTimeMillis();
-		logger.info("[SubstitutionPlanService] Starting plan update");
+	public PreparedPlans prepare(List<TimeTable> timeTables) {
+		if (timeTables == null || timeTables.isEmpty() || timeTables.size() > MAX_DOCUMENTS) {
+			throw new IntegrationFailure(Code.INVALID_SOURCE_DATA);
+		}
+		long deadline = System.nanoTime() + Duration.ofMillis(detailBudgetMs).toNanos();
+		Map<UUID, List<TimeTable>> grouped = groupTimetables(timeTables);
+		List<SubstitutionPlan> plans = new ArrayList<>();
+		List<ParsedPage> pages = new ArrayList<>();
+		for (Map.Entry<UUID, List<TimeTable>> group : sortedGroups(grouped)) {
+			plans.add(parseGroup(group.getValue(), pages, deadline));
+		}
+		plans.sort(Comparator.comparingInt(SubstitutionPlan::getSortPriority)
+				.thenComparing(plan -> plan.getDate() == null ? "" : plan.getDate()));
+		return new PreparedPlans(List.copyOf(plans), List.copyOf(pages));
+	}
 
-		try {
-			List<TimeTable> fetchedTimeTables = dsbService.getTimeTables();
-			List<TimeTable> timeTables = fetchedTimeTables == null ? List.of() : fetchedTimeTables;
-			Map<UUID, List<TimeTable>> timeTablesByUuid = groupTimetables(timeTables);
-			logger.info("[SubstitutionPlanService] Received {} timetables in {} groups", timeTables.size(),
-					timeTablesByUuid.size());
-
-			List<SubstitutionPlan> combinedPlans = new ArrayList<>();
-			boolean refreshValid = !timeTablesByUuid.isEmpty();
-			int invalidGroups = 0;
-
-			for (Map.Entry<UUID, List<TimeTable>> group : sortedGroups(timeTablesByUuid)) {
-				PlanGroupResult result = parseGroup(group.getKey(), group.getValue());
-				if (result.plan() == null) {
-					refreshValid = false;
-					invalidGroups++;
-					continue;
-				}
-				combinedPlans.add(result.plan());
+	public void archive(PreparedPlans prepared) {
+		for (ParsedPage page : prepared.pages) {
+			try {
+				persistenceService.store(page.table(), page.document().getPlan(), page.document().getRawHtml());
+			} catch (RuntimeException ex) {
+				// Forensic history is outside the publication transaction.
+				logger.warn("Could not archive a published substitution page ({})", ex.getClass().getSimpleName());
 			}
-
-			combinedPlans.sort(Comparator.comparing((SubstitutionPlan plan) -> plan.getSortPriority())
-					.thenComparing(plan -> plan.getDate() == null ? "" : plan.getDate()));
-
-			if (refreshValid && !combinedPlans.isEmpty()) {
-				cacheService.store(ApiResponseCacheKeys.SUBSTITUTION_PLANS, combinedPlans);
-				latestPlans = List.copyOf(combinedPlans);
-				logger.info(
-						"[SubstitutionPlanService] Refresh published: timetableDocuments={}, dayGroups={}, "
-								+ "validGroups={}, invalidGroups={}, published=true, fallbackUsed=false",
-						timeTables.size(), timeTablesByUuid.size(), combinedPlans.size(), invalidGroups);
-			} else {
-				logger.warn(
-						"[SubstitutionPlanService] Refresh withheld: timetableDocuments={}, dayGroups={}, "
-								+ "validGroups={}, invalidGroups={}, published=false, fallbackUsed={}",
-						timeTables.size(), timeTablesByUuid.size(), combinedPlans.size(), invalidGroups,
-						!latestPlans.isEmpty());
-			}
-
-			logger.info("[SubstitutionPlanService] Finished plan update in {}ms",
-					System.currentTimeMillis() - startTime);
-		} catch (Exception e) {
-			logger.error("[SubstitutionPlanService] Refresh failed; keeping the last validated plans: {}",
-					e.getMessage(), e);
 		}
 	}
 
@@ -113,8 +89,7 @@ public class SubstitutionPlanService {
 		Map<UUID, List<TimeTable>> grouped = new HashMap<>();
 		for (TimeTable table : timeTables == null ? List.<TimeTable>of() : timeTables) {
 			if (table == null || table.getUUID() == null || table.getDetail() == null || table.getDetail().isBlank()) {
-				logger.warn("[SubstitutionPlanService] Skipping timetable without a usable detail page");
-				continue;
+				throw new IntegrationFailure(Code.INVALID_SOURCE_DATA);
 			}
 			grouped.computeIfAbsent(table.getUUID(), ignored -> new ArrayList<>()).add(table);
 		}
@@ -135,7 +110,7 @@ public class SubstitutionPlanService {
 		return lowerGroupName.contains("heute") ? 1 : lowerGroupName.contains("morgen") ? 2 : 3;
 	}
 
-	private PlanGroupResult parseGroup(UUID uuid, List<TimeTable> unsortedTables) {
+	private SubstitutionPlan parseGroup(List<TimeTable> unsortedTables, List<ParsedPage> allPages, long deadline) {
 		List<TimeTable> tables = unsortedTables.stream()
 				.sorted(Comparator.comparing(this::pageNumber, Comparator.nullsLast(Comparator.naturalOrder()))
 						.thenComparing(table -> safePageLabel(table.getDetail())))
@@ -143,28 +118,31 @@ public class SubstitutionPlanService {
 		List<ParsedPage> pages = new ArrayList<>();
 
 		for (TimeTable table : tables) {
-			try {
-				ParsedPlanDocument parsedDocument = parserService.parsePlanDocumentFromUrl(table.getDetail());
-				if (parsedDocument == null || parsedDocument.getPlan() == null
-						|| parsedDocument.getDiagnostics() == null || !isSemanticallyPublishable(parsedDocument)) {
-					logger.warn("[SubstitutionPlanService] Withholding group {} because page {} is unsupported", uuid,
-							safePageLabel(table.getDetail()));
-					return new PlanGroupResult(null);
-				}
-				pages.add(new ParsedPage(table, parsedDocument));
-			} catch (RuntimeException e) {
-				logger.warn("[SubstitutionPlanService] Withholding group {} because page {} failed: {}", uuid,
-						safePageLabel(table.getDetail()), e.getMessage());
-				return new PlanGroupResult(null);
+			long remainingMillis = Duration.ofNanos(deadline - System.nanoTime()).toMillis();
+			if (remainingMillis <= 0) {
+				throw new IntegrationFailure(Code.SOURCE_UNAVAILABLE);
 			}
+			ParsedPlanDocument document;
+			try {
+				document = parserService.parsePlanDocumentFromUrl(table.getDetail(),
+						(int) Math.min(7_500, remainingMillis));
+			} catch (RuntimeException ex) {
+				throw new IntegrationFailure(Code.SOURCE_UNAVAILABLE);
+			}
+			ensureBeforeDeadline(deadline);
+			if (document == null || document.getPlan() == null || document.getDiagnostics() == null
+					|| !isSemanticallyPublishable(document)) {
+				throw new IntegrationFailure(Code.INVALID_SOURCE_DATA);
+			}
+			pages.add(new ParsedPage(table, document));
 		}
 
 		if (!hasCompletePageSet(pages)) {
-			logger.warn("[SubstitutionPlanService] Withholding incomplete page group {}", uuid);
-			return new PlanGroupResult(null);
+			throw new IntegrationFailure(Code.INVALID_SOURCE_DATA);
 		}
+		ensureBeforeDeadline(deadline);
 
-		SubstitutionPlan combinedPlan = pages.get(0).document().getPlan();
+		SubstitutionPlan combinedPlan = pages.getFirst().document().getPlan();
 		for (int i = 1; i < pages.size(); i++) {
 			SubstitutionPlan pagePlan = pages.get(i).document().getPlan();
 			combinedPlan.getEntries().addAll(pagePlan.getEntries());
@@ -174,21 +152,16 @@ public class SubstitutionPlanService {
 				}
 			}
 		}
-
-		String groupName = tables.get(0).getGroupName();
 		combinedPlan.setSortPriority(groupPriority(tables));
-		for (ParsedPage page : pages) {
-			try {
-				persistenceService.store(page.table(), page.document().getPlan(), page.document().getRawHtml());
-			} catch (RuntimeException e) {
-				// Persistence is forensic history, not the publication boundary.
-				logger.warn("[SubstitutionPlanService] Could not persist page {} for group {}: {}",
-						safePageLabel(page.table().getDetail()), uuid, e.getMessage());
-			}
+		ensureBeforeDeadline(deadline);
+		allPages.addAll(pages);
+		return combinedPlan;
+	}
+
+	private void ensureBeforeDeadline(long deadline) {
+		if (System.nanoTime() >= deadline) {
+			throw new IntegrationFailure(Code.SOURCE_UNAVAILABLE);
 		}
-		logger.info("[SubstitutionPlanService] Published candidate group={} name={} pages={} entries={}", uuid,
-				groupName, pages.size(), combinedPlan.getEntries().size());
-		return new PlanGroupResult(combinedPlan);
 	}
 
 	private boolean hasCompletePageSet(List<ParsedPage> pages) {
@@ -304,14 +277,20 @@ public class SubstitutionPlanService {
 		}
 	}
 
-	@Scheduled(initialDelay = 10000, fixedRate = Long.MAX_VALUE)
-	public void initializeSubstitutionPlans() {
-		updateSubstitutionPlans();
-	}
-
 	private record ParsedPage(TimeTable table, ParsedPlanDocument document) {
 	}
 
-	private record PlanGroupResult(SubstitutionPlan plan) {
+	public static final class PreparedPlans {
+		private final List<SubstitutionPlan> plans;
+		private final List<ParsedPage> pages;
+
+		private PreparedPlans(List<SubstitutionPlan> plans, List<ParsedPage> pages) {
+			this.plans = plans;
+			this.pages = pages;
+		}
+
+		public List<SubstitutionPlan> plans() {
+			return plans;
+		}
 	}
 }

@@ -117,6 +117,9 @@ public class Base64 {
 			byte[] buffer = new byte[1024];
 			int len;
 			while ((len = inputStream.read(buffer)) > 0) {
+				if (outputStream.size() + len > 16 * 1024 * 1024) {
+					throw new IOException("Decompressed DSB response exceeds the size limit");
+				}
 				outputStream.write(buffer, 0, len);
 			}
 			byte[] bytes = outputStream.toByteArray();

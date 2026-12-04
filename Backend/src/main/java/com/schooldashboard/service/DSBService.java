@@ -40,10 +40,10 @@ public class DSBService {
 		} catch (RuntimeException ex) {
 			List<TimeTable> cached = getCachedTimeTables();
 			if (!cached.isEmpty()) {
-				logger.warn("Failed to fetch timetables, using cached data.", ex);
+				logger.warn("Failed to fetch timetables, using cached data ({})", ex.getClass().getSimpleName());
 				return cached;
 			}
-			logger.warn("Failed to fetch timetables and no cache available.", ex);
+			logger.warn("Failed to fetch timetables and no cache available ({})", ex.getClass().getSimpleName());
 			return Collections.emptyList();
 		}
 	}
