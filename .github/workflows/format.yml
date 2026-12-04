@@ -44,7 +44,7 @@ jobs:
         run: pnpm --dir Frontend run format
 
       - name: Format backend
-        run: mvn --batch-mode -f Backend/pom.xml com.diffplug.spotless:spotless-maven-plugin:apply
+        run: bash scripts/maven-ci.sh -f Backend/pom.xml com.diffplug.spotless:spotless-maven-plugin:apply
 
       - name: Commit and push changes
         run: |

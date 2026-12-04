@@ -42,7 +42,7 @@ jobs:
 
       - name: Build (Java)
         if: matrix.language == 'java-kotlin'
-        run: mvn -f Backend/pom.xml -DskipTests package
+        run: bash scripts/maven-ci.sh -f Backend/pom.xml -DskipTests package
 
       - name: Analyze
         uses: github/codeql-action/analyze@v4
