@@ -73,6 +73,6 @@ function getSubstitutionStatusMessage(
 
   return {
     title,
-    detail: `Die zuletzt geladenen Pläne bleiben sichtbar. ${lastSuccessLabel}`,
+    detail: lastSuccessLabel,
   };
 }

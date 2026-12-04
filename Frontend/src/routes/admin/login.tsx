@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
   adminLogin,
@@ -19,26 +19,31 @@ function AdminLoginPage() {
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [hasUnsupportedRole, setHasUnsupportedRole] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const authProbeSuperseded = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
 
     async function checkAuth() {
-      const authStatus = await getAdminAuthStatus();
-      if (
-        !cancelled &&
-        authStatus.authenticated &&
-        hasAdminRole(authStatus.roles)
-      ) {
-        await navigate({
-          to: getAdminHome(authStatus.roles),
-          replace: true,
-        });
-      } else if (!cancelled && authStatus.authenticated) {
-        setHasUnsupportedRole(true);
-        setErrorMessage(
-          "Dieses Konto hat keinen Zugriff auf die Administration. Melde dich ab, um ein anderes Konto zu verwenden.",
-        );
+      try {
+        const authStatus = await getAdminAuthStatus();
+        if (cancelled || authProbeSuperseded.current) return;
+
+        if (authStatus.authenticated && hasAdminRole(authStatus.roles)) {
+          await navigate({
+            to: getAdminHome(authStatus.roles),
+            replace: true,
+          });
+        } else if (authStatus.authenticated) {
+          setHasUnsupportedRole(true);
+          setErrorMessage(
+            "Dieses Konto hat keinen Zugriff auf die Administration. Melde dich ab, um ein anderes Konto zu verwenden.",
+          );
+        }
+      } catch {
+        if (!cancelled && !authProbeSuperseded.current) {
+          setErrorMessage("Anmeldestatus konnte nicht geprüft werden.");
+        }
       }
     }
 
@@ -51,6 +56,7 @@ function AdminLoginPage() {
 
   async function handleLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    authProbeSuperseded.current = true;
     setErrorMessage(null);
     setIsSubmitting(true);
 
@@ -82,6 +88,7 @@ function AdminLoginPage() {
   }
 
   async function handleLogout() {
+    authProbeSuperseded.current = true;
     setErrorMessage(null);
     setIsLoggingOut(true);
     try {

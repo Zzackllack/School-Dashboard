@@ -1111,6 +1111,92 @@ test("authenticated unsupported role can log out and sign in with an admin accou
   ).toBeVisible();
 });
 
+test("logout takes precedence over a stale initial auth probe", async ({
+  page,
+}) => {
+  let releaseInitialProbe: (() => void) | undefined;
+  let markInitialProbeStarted: (() => void) | undefined;
+  let markInitialProbeCompleted: (() => void) | undefined;
+  const initialProbeGate = new Promise<void>((resolve) => {
+    releaseInitialProbe = resolve;
+  });
+  const initialProbeStarted = new Promise<void>((resolve) => {
+    markInitialProbeStarted = resolve;
+  });
+  const initialProbeCompleted = new Promise<void>((resolve) => {
+    markInitialProbeCompleted = resolve;
+  });
+
+  await page.route("**/api/admin/auth/me", async (route) => {
+    markInitialProbeStarted?.();
+    await initialProbeGate;
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        authenticated: true,
+        username: "teacher",
+        roles: ["ROLE_TEACHER"],
+      }),
+    });
+    markInitialProbeCompleted?.();
+  });
+  await page.route("**/api/admin/auth/csrf", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        headerName: "X-CSRF-TOKEN",
+        parameterName: "_csrf",
+        token: "csrf-test-token",
+      }),
+    });
+  });
+  await page.route("**/api/admin/auth/login", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        authenticated: true,
+        username: "teacher",
+        roles: ["ROLE_TEACHER"],
+      }),
+    });
+  });
+  await page.route("**/api/admin/auth/logout", async (route) => {
+    await route.fulfill({ status: 204 });
+  });
+
+  await page.goto("/admin/login");
+  await initialProbeStarted;
+  await page.getByLabel("Benutzername").fill("teacher");
+  await page.getByLabel("Passwort").fill("valid-password");
+  await page.getByRole("button", { name: "Anmelden" }).click();
+  await expect(page.getByRole("alert")).toContainText(
+    "Dieses Konto hat keinen Zugriff auf die Administration",
+  );
+
+  await page
+    .getByRole("button", { name: "Abmelden und anderes Konto verwenden" })
+    .click();
+  await expect(page.getByLabel("Benutzername")).toBeEnabled();
+  const probeResponse = page.waitForResponse("**/api/admin/auth/me");
+  releaseInitialProbe?.();
+  await initialProbeCompleted;
+  await (await probeResponse).finished();
+  // Let the completed fetch and its UI update settle before checking absence.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByLabel("Benutzername")).toBeEnabled();
+  await expect(page).toHaveURL(/\/admin\/login$/);
+});
+
 test("shows a stale notice when the last successful substitution fetch is old", async ({
   page,
 }) => {
@@ -1202,7 +1288,7 @@ for (const [themeId, label] of [
       "Aktualisierung des Vertretungsplans fehlgeschlagen",
     );
     await expect(page.getByTestId("substitution-status-banner")).toContainText(
-      "Die zuletzt geladenen Pläne bleiben sichtbar.",
+      "Zeitpunkt des letzten erfolgreichen Abrufs unbekannt.",
     );
     await expect(page.getByText("Vertretungspläne").first()).toBeVisible();
     await expect(page.getByText("Schmidt").first()).toBeVisible();
