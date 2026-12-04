@@ -3,6 +3,7 @@ package com.schooldashboard.controller;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -66,8 +67,7 @@ class SubstitutionControllerTest {
 
 		mockMvc.perform(get("/api/substitution/status"))
 				.andExpect(status().isOk())
-				.andExpect(header -> org.junit.jupiter.api.Assertions.assertEquals("no-store",
-						header.getResponse().getHeader("Cache-Control")))
+				.andExpect(header().string("Cache-Control", "no-store"))
 				.andExpect(jsonPath("$.status").value("FAILED"))
 				.andExpect(jsonPath("$.issue").doesNotExist())
 				.andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("secret-password"))));
@@ -81,6 +81,7 @@ class SubstitutionControllerTest {
 		mockMvc.perform(get("/api/substitution/status"))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.status").value("FAILED"))
-				.andExpect(jsonPath("$.issue").value("SETTINGS_UNAVAILABLE"));
+				.andExpect(header().string("Cache-Control", "no-store"))
+				.andExpect(jsonPath("$.issue").doesNotExist());
 	}
 }

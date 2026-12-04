@@ -1,7 +1,6 @@
 package com.schooldashboard.controller;
 
 import com.schooldashboard.integration.Integration;
-import com.schooldashboard.integration.IntegrationFailure;
 import com.schooldashboard.integration.IntegrationRefreshService;
 import com.schooldashboard.integration.IntegrationRefreshService.Freshness;
 import com.schooldashboard.integration.IntegrationRefreshService.Status;
@@ -40,7 +39,7 @@ public class SubstitutionController {
 			// source failed.
 			result = new Freshness(current.lastSuccessAt(), current.lastAttemptAt(), current.status(), null);
 		} catch (RuntimeException e) {
-			result = new Freshness(null, null, Status.FAILED, IntegrationFailure.Code.SETTINGS_UNAVAILABLE.name());
+			result = new Freshness(null, null, Status.FAILED, null);
 		}
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(result);
 	}
