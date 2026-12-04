@@ -3,6 +3,7 @@ package com.schooldashboard.integration;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
@@ -33,6 +34,8 @@ import com.schooldashboard.service.SubstitutionPlanParserService;
 import com.schooldashboard.util.DSBMobile;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -72,6 +75,8 @@ class AdminIntegrationFlowTest {
 	JdbcTemplate jdbc;
 	@Autowired
 	IntegrationStore store;
+	@Autowired
+	IntegrationRefreshService refreshes;
 	@Autowired
 	PublishedIntegrationData published;
 	@Autowired
@@ -196,6 +201,34 @@ class AdminIntegrationFlowTest {
 		web.perform(post(DSB + "/refresh").session(session).with(csrf())).andExpect(status().isUnprocessableContent())
 				.andExpect(jsonPath("$.code").value("INVALID_SOURCE_DATA"));
 		assertPublishedPlan("previous-good");
+	}
+
+	@Test
+	void releasesTheRealRefreshLockAfterADetailTimeoutAndAllowsAHealthyRefresh() throws Exception {
+		String detail = "https://dsb-fixture.test/timeout-then-healthy";
+		DSBMobile.TimeTable table = new DSBMobile("", "").new TimeTable(UUID.randomUUID(), "heute", "", "", detail);
+		when(dsb.fetchTimeTables(ENVIRONMENT)).thenReturn(List.of(table));
+		SubstitutionPlan healthyPlan = new SubstitutionPlan("02.01.2099", "healthy-after-timeout");
+		SubstitutionEntry entry = new SubstitutionEntry();
+		entry.setClasses("10a");
+		entry.setPeriod("1");
+		healthyPlan.addEntry(entry);
+		when(parser.parsePlanDocumentFromUrl(eq(detail), anyInt()))
+				.thenThrow(new RuntimeException("fixture detail timeout"))
+				.thenReturn(new ParsedPlanDocument(healthyPlan, "<html></html>"));
+
+		IntegrationFailure timeout = assertThrows(IntegrationFailure.class, () -> refreshes.refresh(Integration.DSB));
+
+		assertEquals(IntegrationFailure.Code.SOURCE_UNAVAILABLE, timeout.code());
+		FutureTask<Void> retry = new FutureTask<>(() -> {
+			refreshes.refresh(Integration.DSB);
+			return null;
+		});
+		Thread retryThread = new Thread(retry, "dsb-refresh-lock-retry-test");
+		retryThread.start();
+		retry.get(3, TimeUnit.SECONDS);
+		assertEquals(IntegrationRefreshService.Status.HEALTHY, refreshes.freshness(Integration.DSB).status());
+		assertPublishedPlan("healthy-after-timeout");
 	}
 
 	@Test

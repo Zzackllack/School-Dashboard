@@ -300,6 +300,7 @@ public class DSBMobileTest {
 		RuntimeException failure = assertThrows(RuntimeException.class, mobile::pullData);
 
 		assertFalse(failure.getMessage().contains("localhost"));
+		assertEquals("DSB response exceeded its budget", failure.getCause().getMessage());
 		assertTrue(inputStream.isClosed());
 		assertTrue(connection.isDisconnected());
 	}

@@ -24,6 +24,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -38,11 +39,19 @@ public class SubstitutionPlanService {
 
 	private final SubstitutionPlanParserService parserService;
 	private final SubstitutionPlanPersistenceService persistenceService;
+	private final int detailBudgetMs;
 
+	@Autowired
 	public SubstitutionPlanService(SubstitutionPlanParserService parserService,
 			SubstitutionPlanPersistenceService persistenceService) {
+		this(parserService, persistenceService, DETAIL_BUDGET_MS);
+	}
+
+	SubstitutionPlanService(SubstitutionPlanParserService parserService,
+			SubstitutionPlanPersistenceService persistenceService, int detailBudgetMs) {
 		this.parserService = parserService;
 		this.persistenceService = persistenceService;
+		this.detailBudgetMs = detailBudgetMs;
 	}
 
 	/**
@@ -53,7 +62,7 @@ public class SubstitutionPlanService {
 		if (timeTables == null || timeTables.isEmpty() || timeTables.size() > MAX_DOCUMENTS) {
 			throw new IntegrationFailure(Code.INVALID_SOURCE_DATA);
 		}
-		long deadline = System.nanoTime() + Duration.ofMillis(DETAIL_BUDGET_MS).toNanos();
+		long deadline = System.nanoTime() + Duration.ofMillis(detailBudgetMs).toNanos();
 		Map<UUID, List<TimeTable>> grouped = groupTimetables(timeTables);
 		List<SubstitutionPlan> plans = new ArrayList<>();
 		List<ParsedPage> pages = new ArrayList<>();
@@ -120,6 +129,7 @@ public class SubstitutionPlanService {
 			} catch (RuntimeException ex) {
 				throw new IntegrationFailure(Code.SOURCE_UNAVAILABLE);
 			}
+			ensureBeforeDeadline(deadline);
 			if (document == null || document.getPlan() == null || document.getDiagnostics() == null
 					|| !isSemanticallyPublishable(document)) {
 				throw new IntegrationFailure(Code.INVALID_SOURCE_DATA);
@@ -130,6 +140,7 @@ public class SubstitutionPlanService {
 		if (!hasCompletePageSet(pages)) {
 			throw new IntegrationFailure(Code.INVALID_SOURCE_DATA);
 		}
+		ensureBeforeDeadline(deadline);
 
 		SubstitutionPlan combinedPlan = pages.getFirst().document().getPlan();
 		for (int i = 1; i < pages.size(); i++) {
@@ -142,8 +153,15 @@ public class SubstitutionPlanService {
 			}
 		}
 		combinedPlan.setSortPriority(groupPriority(tables));
+		ensureBeforeDeadline(deadline);
 		allPages.addAll(pages);
 		return combinedPlan;
+	}
+
+	private void ensureBeforeDeadline(long deadline) {
+		if (System.nanoTime() >= deadline) {
+			throw new IntegrationFailure(Code.SOURCE_UNAVAILABLE);
+		}
 	}
 
 	private boolean hasCompletePageSet(List<ParsedPage> pages) {

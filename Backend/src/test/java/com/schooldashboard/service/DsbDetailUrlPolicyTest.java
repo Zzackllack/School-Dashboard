@@ -19,6 +19,18 @@ class DsbDetailUrlPolicyTest {
 		assertDoesNotThrow(() -> policy.requireProviderUrl("https://school-cdn.test:443/plan.htm?token=fixture"));
 	}
 
+	@Test
+	void rejectsUserInfoOnOtherwiseApprovedHost() {
+		assertEquals(IntegrationFailure.Code.INVALID_SOURCE_DATA, assertThrows(IntegrationFailure.class,
+				() -> policy.requireProviderUrl("https://user:pass@www.dsbmobile.de/plan.htm")).code());
+	}
+
+	@Test
+	void rejectsFragmentOnOtherwiseApprovedHost() {
+		assertEquals(IntegrationFailure.Code.INVALID_SOURCE_DATA, assertThrows(IntegrationFailure.class,
+				() -> policy.requireProviderUrl("https://www.dsbmobile.de/plan.htm#section")).code());
+	}
+
 	@ParameterizedTest
 	@ValueSource(strings = {"http://www.dsbmobile.de/plan.htm", "https://127.0.0.1/plan.htm",
 			"https://www.dsbmobile.de.evil.test/plan.htm", "https://www.dsbmobile.de@evil.test/plan.htm",

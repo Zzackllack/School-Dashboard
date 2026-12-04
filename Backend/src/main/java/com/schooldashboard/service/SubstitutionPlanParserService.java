@@ -6,6 +6,16 @@ import com.schooldashboard.model.PlanParseDiagnostics;
 import com.schooldashboard.model.SubstitutionEntry;
 import com.schooldashboard.model.SubstitutionPlan;
 import java.io.IOException;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
+import java.nio.charset.Charset;
+import java.nio.charset.IllegalCharsetNameException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -17,7 +27,12 @@ import java.util.Set;
 import java.util.stream.Stream;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import org.jsoup.Connection;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Flow;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
@@ -30,8 +45,12 @@ import org.springframework.stereotype.Service;
 public class SubstitutionPlanParserService {
 
 	private static final int MAX_DOCUMENT_BYTES = 2 * 1024 * 1024;
+	private static final HttpClient HTTP_CLIENT = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER)
+			.connectTimeout(Duration.ofSeconds(5)).build();
 	private static final Logger logger = LoggerFactory.getLogger(SubstitutionPlanParserService.class);
 	private static final Pattern PAGE_PATTERN = Pattern.compile("(?i)seite\\s+(\\d+)\\s*/\\s*(\\d+)");
+	private static final Pattern CHARSET_PATTERN = Pattern
+			.compile("(?i)(?:^|;)\\s*charset\\s*=\\s*[\"']?([^;\\s\"']+)");
 
 	public SubstitutionPlan parseSubstitutionPlanFromUrl(String url) {
 		return parsePlanDocumentFromUrl(url).getPlan();
@@ -42,21 +61,129 @@ public class SubstitutionPlanParserService {
 	}
 
 	public ParsedPlanDocument parsePlanDocumentFromUrl(String url, int timeoutMs) {
+		if (timeoutMs <= 0) {
+			throw new RuntimeException("Error fetching or parsing substitution plan",
+					new TimeoutException("Substitution document request timed out"));
+		}
+		var request = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofMillis(timeoutMs)).GET().build();
+		var exchange = HTTP_CLIENT.sendAsync(request, responseInfo -> {
+			if (responseInfo.statusCode() < 200 || responseInfo.statusCode() >= 300) {
+				return new CanceledBodySubscriber();
+			}
+			return new BoundedBodySubscriber(MAX_DOCUMENT_BYTES);
+		});
 		try {
-			Connection.Response response = Jsoup.connect(url).timeout(timeoutMs).maxBodySize(MAX_DOCUMENT_BYTES + 1)
-					.followRedirects(false).execute();
+			HttpResponse<byte[]> response = exchange.get(timeoutMs, TimeUnit.MILLISECONDS);
 			if (response.statusCode() < 200 || response.statusCode() >= 300) {
 				throw new IOException("Substitution document did not return a successful response");
 			}
-			if (response.bodyAsBytes().length > MAX_DOCUMENT_BYTES) {
-				throw new IOException("Substitution document exceeds the size limit");
-			}
-			Document doc = response.parse();
+			String charset = response.headers().firstValue("Content-Type").map(this::charsetFromContentType)
+					.orElse(null);
+			Document doc = Jsoup.parse(new ByteArrayInputStream(response.body()), charset, url);
 			ParsedPlanDocument parsedDocument = parseDocumentResult(doc);
 			logDiagnostics(parsedDocument.getDiagnostics());
 			return new ParsedPlanDocument(parsedDocument.getPlan(), doc.outerHtml(), parsedDocument.getDiagnostics());
-		} catch (IOException e) {
+		} catch (InterruptedException e) {
+			exchange.cancel(true);
+			Thread.currentThread().interrupt();
 			throw new RuntimeException("Error fetching or parsing substitution plan", e);
+		} catch (TimeoutException e) {
+			exchange.cancel(true);
+			throw new RuntimeException("Error fetching or parsing substitution plan", e);
+		} catch (ExecutionException | CompletionException | IOException e) {
+			exchange.cancel(true);
+			throw new RuntimeException("Error fetching or parsing substitution plan", e);
+		}
+	}
+
+	private String charsetFromContentType(String contentType) {
+		Matcher matcher = CHARSET_PATTERN.matcher(contentType);
+		if (!matcher.find()) {
+			return null;
+		}
+		try {
+			return Charset.forName(matcher.group(1)).name();
+		} catch (IllegalCharsetNameException | java.nio.charset.UnsupportedCharsetException ignored) {
+			return null;
+		}
+	}
+
+	private static final class CanceledBodySubscriber implements HttpResponse.BodySubscriber<byte[]> {
+		private final java.util.concurrent.CompletableFuture<byte[]> body = new java.util.concurrent.CompletableFuture<>();
+
+		@Override
+		public java.util.concurrent.CompletionStage<byte[]> getBody() {
+			return body;
+		}
+
+		@Override
+		public void onSubscribe(Flow.Subscription subscription) {
+			subscription.cancel();
+			body.completeExceptionally(new IOException("Substitution document did not return a successful response"));
+		}
+
+		@Override
+		public void onNext(List<ByteBuffer> item) {
+		}
+		@Override
+		public void onError(Throwable throwable) {
+			body.completeExceptionally(throwable);
+		}
+		@Override
+		public void onComplete() {
+			body.complete(new byte[0]);
+		}
+	}
+
+	private static final class BoundedBodySubscriber implements HttpResponse.BodySubscriber<byte[]> {
+		private final int maxBytes;
+		private final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		private final java.util.concurrent.CompletableFuture<byte[]> body = new java.util.concurrent.CompletableFuture<>();
+		private final AtomicReference<Flow.Subscription> subscription = new AtomicReference<>();
+		private int size;
+
+		private BoundedBodySubscriber(int maxBytes) {
+			this.maxBytes = maxBytes;
+		}
+
+		@Override
+		public java.util.concurrent.CompletionStage<byte[]> getBody() {
+			return body;
+		}
+
+		@Override
+		public void onSubscribe(Flow.Subscription value) {
+			if (subscription.compareAndSet(null, value)) {
+				value.request(1);
+			} else {
+				value.cancel();
+			}
+		}
+
+		@Override
+		public void onNext(List<ByteBuffer> buffers) {
+			for (ByteBuffer buffer : buffers) {
+				int remaining = buffer.remaining();
+				if (remaining > maxBytes - size) {
+					subscription.get().cancel();
+					body.completeExceptionally(new IOException("Substitution document exceeds the size limit"));
+					return;
+				}
+				byte[] chunk = new byte[remaining];
+				buffer.get(chunk);
+				bytes.write(chunk, 0, chunk.length);
+				size += chunk.length;
+			}
+			subscription.get().request(1);
+		}
+
+		@Override
+		public void onError(Throwable throwable) {
+			body.completeExceptionally(throwable);
+		}
+		@Override
+		public void onComplete() {
+			body.complete(bytes.toByteArray());
 		}
 	}
 

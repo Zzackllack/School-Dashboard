@@ -7,6 +7,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 
 import com.schooldashboard.integration.IntegrationFailure;
 import com.schooldashboard.model.ParsedPlanDocument;
@@ -76,6 +78,22 @@ class SubstitutionPlanServiceTest {
 		IntegrationFailure failure = assertThrows(IntegrationFailure.class, () -> service.prepare(List.of(page)));
 
 		assertEquals(IntegrationFailure.Code.INVALID_SOURCE_DATA, failure.code());
+	}
+
+	@Test
+	void rejectsAParseThatFinishesAfterTheDetailDeadline() {
+		UUID uuid = UUID.randomUUID();
+		TimeTable page = timetable(uuid, "heute", "https://source/page.html");
+		SubstitutionPlanService shortBudgetService = new SubstitutionPlanService(parser, persistence, 40);
+		when(parser.parsePlanDocumentFromUrl(eq(page.getDetail()), anyInt())).thenAnswer(invocation -> {
+			Thread.sleep(80);
+			return parsed(plan("1", null));
+		});
+
+		IntegrationFailure failure = assertThrows(IntegrationFailure.class,
+				() -> shortBudgetService.prepare(List.of(page)));
+
+		assertEquals(IntegrationFailure.Code.SOURCE_UNAVAILABLE, failure.code());
 	}
 
 	@Test
