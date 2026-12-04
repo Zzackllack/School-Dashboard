@@ -10,7 +10,9 @@ import java.net.URISyntaxException;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -24,7 +26,6 @@ import java.util.stream.Collectors;
 import jakarta.annotation.PreDestroy;
 
 import org.apache.hc.client5.http.DnsResolver;
-import org.apache.hc.client5.http.SystemDefaultDnsResolver;
 import org.apache.hc.client5.http.classic.methods.HttpGet;
 import org.apache.hc.client5.http.config.ConnectionConfig;
 import org.apache.hc.client5.http.config.RequestConfig;
@@ -36,6 +37,16 @@ import org.apache.hc.core5.http.ClassicHttpResponse;
 import org.apache.hc.core5.http.HttpHost;
 import org.apache.hc.client5.http.protocol.HttpClientContext;
 import org.apache.hc.core5.util.Timeout;
+import org.xbill.DNS.ARecord;
+import org.xbill.DNS.AAAARecord;
+import org.xbill.DNS.DClass;
+import org.xbill.DNS.ExtendedResolver;
+import org.xbill.DNS.Lookup;
+import org.xbill.DNS.Name;
+import org.xbill.DNS.Record;
+import org.xbill.DNS.Resolver;
+import org.xbill.DNS.SimpleResolver;
+import org.xbill.DNS.Type;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -55,25 +66,35 @@ public class ManagedCalendarFeed {
 	private final Set<String> allowedHosts;
 	private final CloseableHttpClient httpClient;
 	private final Duration requestTimeout;
-	private final ThreadPoolExecutor requestExecutor = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
-			new ArrayBlockingQueue<>(1), runnable -> {
-				Thread thread = new Thread(runnable, "managed-calendar-fetch");
-				thread.setDaemon(true);
-				return thread;
-			}, new ThreadPoolExecutor.AbortPolicy());
+	private final ThreadPoolExecutor requestExecutor;
 
 	@Autowired
 	public ManagedCalendarFeed(@Value("${integrations.calendar-allowed-hosts:}") String allowedHosts) {
 		this.allowedHosts = parseAllowedHosts(allowedHosts);
-		DnsResolver resolver = createDnsResolver(this.allowedHosts, SystemDefaultDnsResolver.INSTANCE::resolve);
+		DnsResolver resolver = createDnsResolver(this.allowedHosts);
 		this.httpClient = createHttpClient(resolver);
 		this.requestTimeout = REQUEST_TIMEOUT;
+		this.requestExecutor = newRequestExecutor();
 	}
 
 	ManagedCalendarFeed(String allowedHosts, CloseableHttpClient httpClient, Duration requestTimeout) {
+		this(allowedHosts, httpClient, requestTimeout, newRequestExecutor());
+	}
+
+	ManagedCalendarFeed(String allowedHosts, CloseableHttpClient httpClient, Duration requestTimeout,
+			ThreadPoolExecutor requestExecutor) {
 		this.allowedHosts = parseAllowedHosts(allowedHosts);
 		this.httpClient = httpClient;
 		this.requestTimeout = requestTimeout;
+		this.requestExecutor = requestExecutor;
+	}
+
+	private static ThreadPoolExecutor newRequestExecutor() {
+		return new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(1), runnable -> {
+			Thread thread = new Thread(runnable, "managed-calendar-fetch");
+			thread.setDaemon(true);
+			return thread;
+		}, new ThreadPoolExecutor.AbortPolicy());
 	}
 
 	/**
@@ -94,12 +115,14 @@ public class ManagedCalendarFeed {
 			request.cancel();
 			if (response != null) {
 				response.cancel(true);
+				requestExecutor.remove((Runnable) response);
 			}
 			throw failure(Reason.UNAVAILABLE);
 		} catch (InterruptedException exception) {
 			request.cancel();
 			if (response != null) {
 				response.cancel(true);
+				requestExecutor.remove((Runnable) response);
 			}
 			Thread.currentThread().interrupt();
 			throw failure(Reason.UNAVAILABLE);
@@ -169,7 +192,7 @@ public class ManagedCalendarFeed {
 		}
 	}
 
-	private static CloseableHttpClient createHttpClient(DnsResolver resolver) {
+	static CloseableHttpClient createHttpClient(DnsResolver resolver) {
 		ConnectionConfig connectionConfig = ConnectionConfig.custom()
 				.setConnectTimeout(Timeout.ofMilliseconds(CONNECT_TIMEOUT.toMillis()))
 				.setSocketTimeout(Timeout.ofMilliseconds(RESPONSE_TIMEOUT.toMillis())).build();
@@ -226,6 +249,58 @@ public class ManagedCalendarFeed {
 		};
 	}
 
+	private static DnsResolver createDnsResolver(Set<String> allowedHosts) {
+		return createDnsResolver(allowedHosts, ManagedCalendarFeed::resolveWithBoundedSystemDns);
+	}
+
+	/**
+	 * JVM name resolution has no timeout and can pin the only fetch worker even
+	 * after its caller gives up. dnsjava reads the configured system DNS servers
+	 * and bounds each A/AAAA query before Apache uses those exact returned IPs.
+	 */
+	private static InetAddress[] resolveWithBoundedSystemDns(String host) throws UnknownHostException {
+		try {
+			ExtendedResolver resolver = new ExtendedResolver();
+			resolver.setRetries(1);
+			resolver.setTimeout(Duration.ofSeconds(2));
+			for (Resolver configuredResolver : resolver.getResolvers()) {
+				if (configuredResolver instanceof SimpleResolver simpleResolver) {
+					simpleResolver.setTimeout(Duration.ofSeconds(1));
+				}
+			}
+			Name name = Name.fromString(normalizeHost(host) + ".", Name.root);
+			List<InetAddress> addresses = new ArrayList<>();
+			lookupAddresses(name, Type.A, resolver, addresses);
+			lookupAddresses(name, Type.AAAA, resolver, addresses);
+			if (addresses.isEmpty()) {
+				throw new UnknownHostException("Calendar feed host has no addresses");
+			}
+			return addresses.toArray(InetAddress[]::new);
+		} catch (UnknownHostException exception) {
+			throw exception;
+		} catch (Exception exception) {
+			UnknownHostException unavailable = new UnknownHostException("Calendar feed DNS lookup failed");
+			unavailable.initCause(exception);
+			throw unavailable;
+		}
+	}
+
+	private static void lookupAddresses(Name name, int type, Resolver resolver, List<InetAddress> addresses) {
+		Lookup lookup = new Lookup(name, type, DClass.IN);
+		lookup.setResolver(resolver);
+		Record[] records = lookup.run();
+		if (records == null) {
+			return;
+		}
+		for (Record record : records) {
+			if (record instanceof ARecord aRecord) {
+				addresses.add(aRecord.getAddress());
+			} else if (record instanceof AAAARecord aaaaRecord) {
+				addresses.add(aaaaRecord.getAddress());
+			}
+		}
+	}
+
 	private static Set<String> parseAllowedHosts(String allowedHosts) {
 		return Arrays.stream(allowedHosts == null ? new String[0] : allowedHosts.split(",")).map(String::trim)
 				.filter(host -> !host.isEmpty()).map(ManagedCalendarFeed::normalizeHost)
@@ -246,7 +321,7 @@ public class ManagedCalendarFeed {
 					&& !(first == 172 && second >= 16 && second <= 31) && !(first == 192 && second == 0)
 					&& !(first == 192 && second == 168) && !(first == 198 && second == 51 && third == 100)
 					&& !(first == 100 && second >= 64 && second <= 127)
-					&& !(first == 198 && (second == 18 || second == 19 || second == 51))
+					&& !(first == 198 && (second == 18 || second == 19))
 					&& !(first == 192 && second == 88 && third == 99) && !(first == 203 && second == 0 && third == 113)
 					&& first < 224;
 		}

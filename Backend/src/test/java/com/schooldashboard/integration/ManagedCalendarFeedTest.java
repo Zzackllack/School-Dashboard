@@ -20,6 +20,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
 
 import org.apache.hc.client5.http.DnsResolver;
 import org.apache.hc.client5.http.classic.methods.HttpGet;
@@ -111,6 +114,28 @@ class ManagedCalendarFeedTest {
 	}
 
 	@Test
+	void productionApacheConnectionManagerRejectsInjectedLoopbackDnsBeforeConnecting() throws Exception {
+		var resolver = ManagedCalendarFeed.createDnsResolver(Set.of("calendar.example"),
+				host -> new InetAddress[]{InetAddress.getLoopbackAddress()});
+		CloseableHttpClient client = ManagedCalendarFeed.createHttpClient(resolver);
+		ManagedCalendarFeed feed = feed("calendar.example", client, Duration.ofSeconds(2));
+
+		ManagedCalendarFeed.FeedException exception = assertThrows(ManagedCalendarFeed.FeedException.class,
+				() -> feed.fetch("https://calendar.example/feed.ics"));
+
+		assertEquals(ManagedCalendarFeed.Reason.INVALID_OR_DISALLOWED, exception.reason());
+	}
+
+	@Test
+	void allowsPublic198_51AddressesButStillBlocksTheDocumentationSubnet() throws Exception {
+		DnsResolver resolver = resolver(host -> new InetAddress[]{publicAddress(198, 51, 1, 25)});
+		assertEquals("198.51.1.25", resolver.resolve("calendar.example")[0].getHostAddress());
+
+		DnsResolver documentationAddress = resolver(host -> new InetAddress[]{publicAddress(198, 51, 100, 25)});
+		assertThrows(UnknownHostException.class, () -> documentationAddress.resolve("calendar.example"));
+	}
+
+	@Test
 	void rejectsOversizedResponsesWithoutRetainingTheBodyInTheException() throws Exception {
 		CloseableHttpClient client = mock(CloseableHttpClient.class);
 		ClassicHttpResponse response = response(200, "x".repeat(1_048_577));
@@ -144,22 +169,33 @@ class ManagedCalendarFeedTest {
 	}
 
 	@Test
-	void appliesAnOverallRequestDeadlineAndCancelsTheRequest() throws Exception {
+	void appliesTheDeadlineWhileWorkIsQueuedAndRemovesTheCancelledJob() throws Exception {
 		CloseableHttpClient client = mock(CloseableHttpClient.class);
-		when(client.executeOpen(any(HttpHost.class), any(ClassicHttpRequest.class), any(HttpContext.class)))
-				.thenAnswer(invocation -> {
-					TimeUnit.SECONDS.sleep(1);
-					return response(200, "late");
-				});
-		ManagedCalendarFeed feed = feed("calendar.example", client, Duration.ofMillis(30));
+		CountDownLatch blockerStarted = new CountDownLatch(1);
+		CountDownLatch releaseBlocker = new CountDownLatch(1);
+		ThreadPoolExecutor executor = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
+				new ArrayBlockingQueue<>(1));
+		executor.execute(() -> {
+			blockerStarted.countDown();
+			try {
+				releaseBlocker.await();
+			} catch (InterruptedException exception) {
+				Thread.currentThread().interrupt();
+			}
+		});
+		assertTrue(blockerStarted.await(2, TimeUnit.SECONDS));
+		ManagedCalendarFeed feed = feed("calendar.example", client, Duration.ofMillis(50), executor);
+		try {
+			ManagedCalendarFeed.FeedException exception = assertThrows(ManagedCalendarFeed.FeedException.class,
+					() -> feed.fetch("https://calendar.example/feed.ics"));
 
-		ManagedCalendarFeed.FeedException exception = assertThrows(ManagedCalendarFeed.FeedException.class,
-				() -> feed.fetch("https://calendar.example/feed.ics"));
-
-		assertEquals(ManagedCalendarFeed.Reason.UNAVAILABLE, exception.reason());
-		ArgumentCaptor<HttpGet> request = ArgumentCaptor.forClass(HttpGet.class);
-		verify(client).executeOpen(any(HttpHost.class), request.capture(), any(HttpContext.class));
-		assertTrue(request.getValue().isCancelled());
+			assertEquals(ManagedCalendarFeed.Reason.UNAVAILABLE, exception.reason());
+			assertEquals(0, executor.getQueue().size());
+			verify(client, never()).executeOpen(any(HttpHost.class), any(ClassicHttpRequest.class),
+					any(HttpContext.class));
+		} finally {
+			releaseBlocker.countDown();
+		}
 	}
 
 	@Test
@@ -192,6 +228,13 @@ class ManagedCalendarFeedTest {
 
 	private ManagedCalendarFeed feed(String hosts, CloseableHttpClient client, Duration requestTimeout) {
 		ManagedCalendarFeed feed = new ManagedCalendarFeed(hosts, client, requestTimeout);
+		feeds.add(feed);
+		return feed;
+	}
+
+	private ManagedCalendarFeed feed(String hosts, CloseableHttpClient client, Duration requestTimeout,
+			ThreadPoolExecutor executor) {
+		ManagedCalendarFeed feed = new ManagedCalendarFeed(hosts, client, requestTimeout, executor);
 		feeds.add(feed);
 		return feed;
 	}

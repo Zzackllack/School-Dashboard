@@ -3,10 +3,14 @@ package com.schooldashboard.service;
 import com.schooldashboard.integration.IntegrationFailure;
 import com.schooldashboard.integration.IntegrationFailure.Code;
 import com.schooldashboard.model.CalendarEvent;
+import jakarta.annotation.PreDestroy;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.StringReader;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -27,19 +31,40 @@ import net.fortuna.ical4j.model.property.DtEnd;
 import net.fortuna.ical4j.model.property.DtStart;
 import net.fortuna.ical4j.model.property.Location;
 import net.fortuna.ical4j.model.property.Summary;
-import org.springframework.http.HttpMethod;
+import org.apache.hc.client5.http.classic.methods.HttpGet;
+import org.apache.hc.client5.http.config.ConnectionConfig;
+import org.apache.hc.client5.http.config.RequestConfig;
+import org.apache.hc.client5.http.RouteInfo;
+import org.apache.hc.client5.http.impl.DefaultRedirectStrategy;
+import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
+import org.apache.hc.client5.http.impl.classic.HttpClients;
+import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder;
+import org.apache.hc.client5.http.protocol.HttpClientContext;
+import org.apache.hc.core5.http.ClassicHttpResponse;
+import org.apache.hc.core5.http.HttpException;
+import org.apache.hc.core5.http.HttpHost;
+import org.apache.hc.core5.http.HttpRequest;
+import org.apache.hc.core5.http.HttpResponse;
+import org.apache.hc.core5.http.ProtocolException;
+import org.apache.hc.core5.http.protocol.HttpContext;
+import org.apache.hc.core5.util.Timeout;
 import org.springframework.stereotype.Service;
-import org.springframework.web.client.RestTemplate;
 
 @Service
 public class CalendarService {
 
 	private static final int MAX_FEED_BYTES = 2 * 1024 * 1024;
+	private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
+	private static final Duration RESPONSE_TIMEOUT = Duration.ofSeconds(5);
 
-	private final RestTemplate restTemplate;
+	private final CloseableHttpClient httpClient;
 
-	public CalendarService(RestTemplate restTemplate) {
-		this.restTemplate = restTemplate;
+	public CalendarService() {
+		this(createHttpClient());
+	}
+
+	CalendarService(CloseableHttpClient httpClient) {
+		this.httpClient = httpClient;
 	}
 
 	/**
@@ -47,20 +72,90 @@ public class CalendarService {
 	 * test servers.
 	 */
 	public String fetchEnvironment(String url) {
+		HttpGet request = null;
 		try {
-			return restTemplate.execute(URI.create(url), HttpMethod.GET, null, response -> {
-				byte[] body = response.getBody().readNBytes(MAX_FEED_BYTES + 1);
-				if (body.length > MAX_FEED_BYTES) {
-					throw new IntegrationFailure(Code.INVALID_SOURCE_DATA);
+			URI uri = URI.create(url);
+			request = new HttpGet(uri);
+			request.setConfig(requestConfig());
+			HttpHost target = new HttpHost(uri.getScheme(), uri.getHost(), uri.getPort());
+			try (ClassicHttpResponse response = httpClient.executeOpen(target, request, HttpClientContext.create())) {
+				if (response.getCode() < 200 || response.getCode() >= 300) {
+					request.cancel();
+					throw new IntegrationFailure(Code.SOURCE_UNAVAILABLE);
 				}
-				return new String(body, StandardCharsets.UTF_8);
-			});
+				if (response.getEntity() == null) {
+					return "";
+				}
+				try (InputStream body = response.getEntity().getContent()) {
+					byte[] bytes = body.readNBytes(MAX_FEED_BYTES + 1);
+					if (bytes.length > MAX_FEED_BYTES) {
+						request.cancel();
+						throw new IntegrationFailure(Code.INVALID_SOURCE_DATA);
+					}
+					return new String(bytes, StandardCharsets.UTF_8);
+				}
+			}
 		} catch (IntegrationFailure e) {
 			throw e;
 		} catch (RuntimeException e) {
-			// RestTemplate exceptions may contain the full URL or an upstream response
-			// body.
+			if (request != null) {
+				request.cancel();
+			}
 			throw new IntegrationFailure(Code.SOURCE_UNAVAILABLE);
+		} catch (IOException e) {
+			if (request != null) {
+				request.cancel();
+			}
+			throw new IntegrationFailure(Code.SOURCE_UNAVAILABLE);
+		}
+	}
+
+	private static CloseableHttpClient createHttpClient() {
+		ConnectionConfig connectionConfig = ConnectionConfig.custom()
+				.setConnectTimeout(Timeout.ofMilliseconds(CONNECT_TIMEOUT.toMillis()))
+				.setSocketTimeout(Timeout.ofMilliseconds(RESPONSE_TIMEOUT.toMillis())).build();
+		var connectionManager = PoolingHttpClientConnectionManagerBuilder.create()
+				.setDefaultConnectionConfig(connectionConfig).setMaxConnTotal(2).setMaxConnPerRoute(1).build();
+		return HttpClients.custom().setConnectionManager(connectionManager).setDefaultRequestConfig(requestConfig())
+				.setRedirectStrategy(new EnvironmentRedirectStrategy()).disableAutomaticRetries().build();
+	}
+
+	private static RequestConfig requestConfig() {
+		return RequestConfig.custom().setConnectionRequestTimeout(Timeout.ofSeconds(2))
+				.setResponseTimeout(Timeout.ofMilliseconds(RESPONSE_TIMEOUT.toMillis())).setRedirectsEnabled(true)
+				.setHardCancellationEnabled(true).build();
+	}
+
+	@PreDestroy
+	void close() throws IOException {
+		httpClient.close();
+	}
+
+	private static final class EnvironmentRedirectStrategy extends DefaultRedirectStrategy {
+		@Override
+		public boolean isRedirected(HttpRequest request, HttpResponse response, HttpContext context)
+				throws ProtocolException {
+			if (!super.isRedirected(request, response, context)) {
+				return false;
+			}
+			URI location;
+			try {
+				location = getLocationURI(request, response, context);
+			} catch (HttpException exception) {
+				return false;
+			}
+			RouteInfo route = HttpClientContext.adapt(context).getHttpRoute();
+			String currentScheme = route == null ? requestScheme(request) : route.getTargetHost().getSchemeName();
+			String destinationScheme = location.getScheme() == null ? currentScheme : location.getScheme();
+			return !("https".equalsIgnoreCase(currentScheme) && "http".equalsIgnoreCase(destinationScheme));
+		}
+
+		private static String requestScheme(HttpRequest request) {
+			try {
+				return URI.create(request.getRequestUri()).getScheme();
+			} catch (RuntimeException exception) {
+				return null;
+			}
 		}
 	}
 

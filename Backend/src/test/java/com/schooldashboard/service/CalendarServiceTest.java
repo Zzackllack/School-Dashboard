@@ -2,17 +2,28 @@ package com.schooldashboard.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
-import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import com.schooldashboard.integration.IntegrationFailure;
 import com.schooldashboard.model.CalendarEvent;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.util.List;
-import org.junit.jupiter.api.BeforeEach;
+import org.apache.hc.client5.http.classic.methods.HttpUriRequestBase;
+import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
+import org.apache.hc.client5.http.protocol.HttpClientContext;
+import org.apache.hc.core5.http.ClassicHttpRequest;
+import org.apache.hc.core5.http.ClassicHttpResponse;
+import org.apache.hc.core5.http.HttpEntity;
+import org.apache.hc.core5.http.HttpHost;
+import org.apache.hc.core5.http.message.BasicClassicHttpResponse;
+import org.apache.hc.core5.http.protocol.HttpContext;
 import org.junit.jupiter.api.Test;
-import org.springframework.http.MediaType;
-import org.springframework.test.web.client.MockRestServiceServer;
-import org.springframework.web.client.RestTemplate;
+import org.mockito.ArgumentCaptor;
 
 class CalendarServiceTest {
 
@@ -22,45 +33,94 @@ class CalendarServiceTest {
 			"BEGIN:VEVENT", "UID:past-event", "DTSTART;VALUE=DATE:20000101", "DTEND;VALUE=DATE:20000102", "SUMMARY:Alt",
 			"END:VEVENT", "END:VCALENDAR") + "\r\n";
 
-	private CalendarService service;
-	private MockRestServiceServer server;
-
-	@BeforeEach
-	void setUp() {
-		RestTemplate restTemplate = new RestTemplate();
-		server = MockRestServiceServer.createServer(restTemplate);
-		service = new CalendarService(restTemplate);
-	}
-
 	@Test
-	void fetchesAndParsesEnvironmentFeed() {
-		server.expect(requestTo("http://localhost/calendar.ics"))
-				.andRespond(withSuccess(ICS_DATA, MediaType.TEXT_PLAIN));
+	void fetchesAndParsesEnvironmentFeed() throws Exception {
+		CloseableHttpClient client = mock(CloseableHttpClient.class);
+		ClassicHttpResponse response = response(200, new ByteArrayInputStream(ICS_DATA.getBytes()));
+		when(client.executeOpen(any(HttpHost.class), any(ClassicHttpRequest.class), any(HttpContext.class)))
+				.thenReturn(response);
+		CalendarService service = new CalendarService(client);
 
 		String feed = service.fetchEnvironment("http://localhost/calendar.ics");
 		List<CalendarEvent> events = service.parseFeed(feed);
 
 		assertEquals(1, events.size());
 		assertEquals("Neujahr", events.getFirst().getSummary());
-		server.verify();
+		ArgumentCaptor<HttpHost> target = ArgumentCaptor.forClass(HttpHost.class);
+		verify(client).executeOpen(target.capture(), any(ClassicHttpRequest.class), any(HttpClientContext.class));
+		assertEquals("localhost", target.getValue().getHostName());
 	}
 
 	@Test
-	void malformedFeedIsReportedAsInvalidSourceData() {
-		IntegrationFailure failure = assertThrows(IntegrationFailure.class, () -> service.parseFeed("not an ics feed"));
-		assertEquals(IntegrationFailure.Code.INVALID_SOURCE_DATA, failure.code());
-	}
-
-	@Test
-	void unavailableUrlDoesNotExposeTheSourceUrl() {
-		server.expect(requestTo("http://localhost/private-calendar.ics"))
-				.andRespond(org.springframework.test.web.client.response.MockRestResponseCreators.withServerError());
+	void rejectsNonSuccessStatusBeforeAccessingResponseBody() throws Exception {
+		CloseableHttpClient client = mock(CloseableHttpClient.class);
+		ClassicHttpResponse response = new BasicClassicHttpResponse(503) {
+			@Override
+			public HttpEntity getEntity() {
+				throw new AssertionError("Non-success response body must not be accessed");
+			}
+		};
+		when(client.executeOpen(any(HttpHost.class), any(ClassicHttpRequest.class), any(HttpContext.class)))
+				.thenReturn(response);
+		CalendarService service = new CalendarService(client);
 
 		IntegrationFailure failure = assertThrows(IntegrationFailure.class,
 				() -> service.fetchEnvironment("http://localhost/private-calendar.ics"));
 
 		assertEquals(IntegrationFailure.Code.SOURCE_UNAVAILABLE, failure.code());
-		org.junit.jupiter.api.Assertions.assertFalse(failure.getMessage().contains("private-calendar"));
-		server.verify();
+		assertEquals(0, failure.getSuppressed().length);
+	}
+
+	@Test
+	void readsOnlyOneBytePastTheTwoMibLimitAndCancelsOversizedResponse() throws Exception {
+		CloseableHttpClient client = mock(CloseableHttpClient.class);
+		byte[] oversized = new byte[2 * 1024 * 1024 + 128];
+		CountingInputStream content = new CountingInputStream(oversized);
+		HttpEntity entity = mock(HttpEntity.class);
+		when(entity.getContent()).thenReturn(content);
+		BasicClassicHttpResponse response = new BasicClassicHttpResponse(200);
+		response.setEntity(entity);
+		when(client.executeOpen(any(HttpHost.class), any(ClassicHttpRequest.class), any(HttpContext.class)))
+				.thenReturn(response);
+		CalendarService service = new CalendarService(client);
+
+		IntegrationFailure failure = assertThrows(IntegrationFailure.class,
+				() -> service.fetchEnvironment("http://localhost/calendar.ics"));
+
+		assertEquals(IntegrationFailure.Code.INVALID_SOURCE_DATA, failure.code());
+		assertEquals(2 * 1024 * 1024 + 1, content.bytesRead);
+		ArgumentCaptor<ClassicHttpRequest> request = ArgumentCaptor.forClass(ClassicHttpRequest.class);
+		verify(client).executeOpen(any(HttpHost.class), request.capture(), any(HttpClientContext.class));
+		assertTrue(((HttpUriRequestBase) request.getValue()).isCancelled());
+	}
+
+	@Test
+	void malformedFeedIsReportedAsInvalidSourceData() {
+		CalendarService service = new CalendarService(mock(CloseableHttpClient.class));
+		IntegrationFailure failure = assertThrows(IntegrationFailure.class, () -> service.parseFeed("not an ics feed"));
+		assertEquals(IntegrationFailure.Code.INVALID_SOURCE_DATA, failure.code());
+	}
+
+	private static ClassicHttpResponse response(int status, java.io.InputStream body) throws IOException {
+		BasicClassicHttpResponse response = new BasicClassicHttpResponse(status);
+		HttpEntity entity = mock(HttpEntity.class);
+		when(entity.getContent()).thenReturn(body);
+		response.setEntity(entity);
+		return response;
+	}
+
+	private static final class CountingInputStream extends ByteArrayInputStream {
+		private int bytesRead;
+
+		private CountingInputStream(byte[] content) {
+			super(content);
+		}
+
+		@Override
+		public synchronized int read(byte[] buffer, int offset, int length) {
+			int read = super.read(buffer, offset, length);
+			bytesRead += Math.max(read, 0);
+			return read;
+		}
 	}
 }

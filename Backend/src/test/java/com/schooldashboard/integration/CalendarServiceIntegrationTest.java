@@ -40,7 +40,7 @@ class CalendarServiceIntegrationTest {
 		startServer();
 		// Exercise the actual environment fallback normalization used by
 		// IntegrationSources.
-		registry.add("calendar.ics-url", () -> "\"http://localhost:" + port + "/calendar.ics\"");
+		registry.add("calendar.ics-url", () -> "\"http://localhost:" + port + "/redirect.ics\"");
 	}
 
 	@AfterAll
@@ -51,7 +51,7 @@ class CalendarServiceIntegrationTest {
 	}
 
 	@Test
-	void quotedEnvironmentUrlRefreshesAndPublishesCalendarEvents() throws Exception {
+	void quotedEnvironmentUrlFollowsRedirectAndPublishesCalendarEvents() throws Exception {
 		integrations.refresh(Integration.CALENDAR);
 
 		JsonNode events = objectMapper.readTree(publishedData.read(Integration.CALENDAR).orElseThrow());
@@ -66,6 +66,11 @@ class CalendarServiceIntegrationTest {
 		}
 		server = HttpServer.create(new InetSocketAddress(0), 0);
 		port = server.getAddress().getPort();
+		server.createContext("/redirect.ics", exchange -> {
+			exchange.getResponseHeaders().add("Location", "/calendar.ics");
+			exchange.sendResponseHeaders(302, -1);
+			exchange.close();
+		});
 		server.createContext("/calendar.ics", exchange -> {
 			byte[] data = ICS_DATA.getBytes(StandardCharsets.UTF_8);
 			exchange.getResponseHeaders().add("Content-Type", "text/calendar");
