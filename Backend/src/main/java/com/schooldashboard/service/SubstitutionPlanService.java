@@ -142,11 +142,17 @@ public class SubstitutionPlanService {
 		}
 		ensureBeforeDeadline(deadline);
 
-		SubstitutionPlan combinedPlan = pages.getFirst().document().getPlan();
+		// Build a separate plan: each document's plan is archived later, so mutating
+		// the first page here would store every page's entries under page 1's HTML.
+		SubstitutionPlan firstPlan = pages.getFirst().document().getPlan();
+		SubstitutionPlan combinedPlan = new SubstitutionPlan(firstPlan.getDate(), firstPlan.getTitle());
+		combinedPlan.getNews().setDate(firstPlan.getNews().getDate());
+		combinedPlan.getNews().getNewsItems().addAll(firstPlan.getNews().getNewsItems());
+		for (ParsedPage page : pages) {
+			combinedPlan.getEntries().addAll(page.document().getPlan().getEntries());
+		}
 		for (int i = 1; i < pages.size(); i++) {
-			SubstitutionPlan pagePlan = pages.get(i).document().getPlan();
-			combinedPlan.getEntries().addAll(pagePlan.getEntries());
-			for (String newsItem : pagePlan.getNews().getNewsItems()) {
+			for (String newsItem : pages.get(i).document().getPlan().getNews().getNewsItems()) {
 				if (!combinedPlan.getNews().getNewsItems().contains(newsItem)) {
 					combinedPlan.getNews().addNewsItem(newsItem);
 				}

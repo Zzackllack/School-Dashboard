@@ -125,6 +125,29 @@ class SubstitutionPlanServiceTest {
 		verify(persistence).store(page, document.getPlan(), document.getRawHtml());
 	}
 
+	@Test
+	void archiveKeepsEachPagePlanIntactWhenPagesAreCombined() {
+		UUID uuid = UUID.randomUUID();
+		TimeTable pageOne = timetable(uuid, "heute", "https://source/page-1.html");
+		TimeTable pageTwo = timetable(uuid, "heute", "https://source/page-2.html");
+		ParsedPlanDocument first = parsed(plan("1", "announcement"));
+		ParsedPlanDocument second = parsed(plan("2", "announcement"));
+		when(parser.parsePlanDocumentFromUrl(pageOne.getDetail(), 7_500)).thenReturn(first);
+		when(parser.parsePlanDocumentFromUrl(pageTwo.getDetail(), 7_500)).thenReturn(second);
+
+		var prepared = service.prepare(List.of(pageOne, pageTwo));
+		service.archive(prepared);
+
+		assertEquals(List.of("1", "2"), prepared.plans().getFirst().getEntries().stream()
+				.map(SubstitutionEntry::getPeriod).toList());
+		assertEquals(List.of("1"),
+				first.getPlan().getEntries().stream().map(SubstitutionEntry::getPeriod).toList());
+		assertEquals(List.of("2"),
+				second.getPlan().getEntries().stream().map(SubstitutionEntry::getPeriod).toList());
+		verify(persistence).store(pageOne, first.getPlan(), first.getRawHtml());
+		verify(persistence).store(pageTwo, second.getPlan(), second.getRawHtml());
+	}
+
 	private TimeTable timetable(UUID uuid, String group, String detail) {
 		return new DSBMobile("", "").new TimeTable(uuid, group, "", "", detail);
 	}
