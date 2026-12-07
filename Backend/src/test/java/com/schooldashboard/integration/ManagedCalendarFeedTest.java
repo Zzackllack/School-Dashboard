@@ -227,6 +227,27 @@ class ManagedCalendarFeedTest {
 		assertEquals(ManagedCalendarFeed.Reason.INVALID_OR_DISALLOWED, exception.reason());
 	}
 
+	@Test
+	void rejectsIpv6TransitionBenchmarkAndDocumentationPrefixes() throws Exception {
+		assertIpv6Rejected("2002:7f00:1::");
+		assertIpv6Rejected("2001:0:4136:e378:8000:63bf:3fff:fdd2");
+		assertIpv6Rejected("2001:2::1");
+		assertIpv6Rejected("3fff::1");
+	}
+
+	@Test
+	void acceptsNormalGlobalIpv6Address() throws Exception {
+		InetAddress address = InetAddress.getByName("2606:4700:4700::1111");
+		DnsResolver resolver = resolver(host -> new InetAddress[]{address});
+
+		assertEquals(address, resolver.resolve("calendar.example")[0]);
+	}
+
+	private static void assertIpv6Rejected(String literal) throws Exception {
+		DnsResolver resolver = resolver(host -> new InetAddress[]{InetAddress.getByName(literal)});
+		assertThrows(UnknownHostException.class, () -> resolver.resolve("calendar.example"));
+	}
+
 	private ManagedCalendarFeed feed(String hosts, CloseableHttpClient client, Duration requestTimeout) {
 		ManagedCalendarFeed feed = new ManagedCalendarFeed(hosts, client, requestTimeout);
 		feeds.add(feed);

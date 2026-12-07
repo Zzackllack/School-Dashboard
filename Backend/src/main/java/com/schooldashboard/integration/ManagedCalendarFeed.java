@@ -310,10 +310,40 @@ public class ManagedCalendarFeed {
 		if (address instanceof Inet6Address) {
 			// Only global-unicast 2000::/3 is routable for this use; this also excludes ULA
 			// and mapped forms.
-			return (bytes[0] & 0xe0) == 0x20 && !(bytes[0] == 0x20 && bytes[1] == 0x01 && (bytes[2] & 0xff) == 0x0d
-					&& (bytes[3] & 0xff) == 0xb8);
+			return isGlobalUnicastIpv6(bytes);
 		}
 		return false;
+	}
+
+	private static boolean isGlobalUnicastIpv6(byte[] bytes) {
+		int first = bytes[0] & 0xff;
+		int second = bytes[1] & 0xff;
+		int third = bytes[2] & 0xff;
+		int fourth = bytes[3] & 0xff;
+		if ((first & 0xe0) != 0x20) {
+			return false;
+		}
+		if (first == 0x20 && second == 0x02) {
+			return false; // 2002::/16 6to4 embeds an IPv4 address
+		}
+		if (first == 0x3f && (second & 0xf0) == 0xf0) {
+			return false; // 3fff::/20 documentation
+		}
+		if (first == 0x20 && second == 0x01) {
+			if (third == 0x00 && fourth == 0x00) {
+				return false; // 2001::/32 Teredo embeds an IPv4 address
+			}
+			if (third == 0x0d && fourth == 0xb8) {
+				return false; // 2001:db8::/32 documentation
+			}
+			if (third == 0x00 && fourth == 0x02) {
+				return false; // 2001:2::/48 benchmarking
+			}
+			if (third == 0x00 && (fourth & 0xf0) == 0x10) {
+				return false; // 2001:10::/28 ORCHID
+			}
+		}
+		return true;
 	}
 
 	private static boolean isIpLiteral(String host) {
