@@ -9,4 +9,4 @@ CREATE TABLE integration_settings (
 );
 
 INSERT INTO integration_settings (integration) VALUES ('DSB'), ('CALENDAR');
-INSERT INTO app_role (name) VALUES ('ROLE_INTEGRATIONS_ADMIN');
+MERGE INTO app_role (name) KEY(name) VALUES ('ROLE_INTEGRATIONS_ADMIN');
