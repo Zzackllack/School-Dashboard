@@ -167,18 +167,59 @@ public class CalendarService {
 				return false;
 			}
 			RouteInfo route = HttpClientContext.adapt(context).getHttpRoute();
-			String currentScheme = route == null ? requestScheme(request) : route.getTargetHost().getSchemeName();
-			String destinationScheme = location.getScheme() == null ? currentScheme : location.getScheme();
-			return !("https".equalsIgnoreCase(currentScheme) && "http".equalsIgnoreCase(destinationScheme));
+			URI requestUri = requestUri(request);
+			String currentScheme = route == null
+					? requestUri == null ? null : requestUri.getScheme()
+					: route.getTargetHost().getSchemeName();
+			String currentHost = route == null
+					? requestUri == null ? null : requestUri.getHost()
+					: route.getTargetHost().getHostName();
+			int currentPort = route == null || route.getTargetHost().getPort() < 0
+					? defaultPort(currentScheme)
+					: route.getTargetHost().getPort();
+			return allowsEnvironmentRedirect(currentScheme, currentHost, currentPort, location);
 		}
+	}
 
-		private static String requestScheme(HttpRequest request) {
-			try {
-				return URI.create(request.getRequestUri()).getScheme();
-			} catch (RuntimeException exception) {
-				return null;
-			}
+	/**
+	 * Environment feeds may live on private hosts, so a redirect must not be a
+	 * way to reach a different one. Only the same host is followed, and an
+	 * encrypted request never downgrades to plain HTTP.
+	 */
+	static boolean allowsEnvironmentRedirect(String currentScheme, String currentHost, int currentPort, URI location) {
+		if (currentScheme == null || currentHost == null || location == null) {
+			return false;
 		}
+		String destinationScheme = location.getScheme() == null ? currentScheme : location.getScheme();
+		if ("https".equalsIgnoreCase(currentScheme) && "http".equalsIgnoreCase(destinationScheme)) {
+			return false;
+		}
+		if (location.getHost() == null || !location.getHost().equalsIgnoreCase(currentHost)) {
+			return false;
+		}
+		if ("http".equalsIgnoreCase(currentScheme) && "https".equalsIgnoreCase(destinationScheme)) {
+			return true; // upgrade on the same host, e.g. a local feed behind a proxy
+		}
+		int destinationPort = location.getPort() < 0 ? defaultPort(destinationScheme) : location.getPort();
+		return destinationPort == currentPort;
+	}
+
+	private static URI requestUri(HttpRequest request) {
+		try {
+			return URI.create(request.getRequestUri());
+		} catch (RuntimeException exception) {
+			return null;
+		}
+	}
+
+	private static int defaultPort(String scheme) {
+		if ("https".equalsIgnoreCase(scheme)) {
+			return 443;
+		}
+		if ("http".equalsIgnoreCase(scheme)) {
+			return 80;
+		}
+		return -1;
 	}
 
 	public List<CalendarEvent> parseFeed(String data) {

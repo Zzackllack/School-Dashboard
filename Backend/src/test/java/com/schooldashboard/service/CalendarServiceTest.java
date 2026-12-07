@@ -1,6 +1,7 @@
 package com.schooldashboard.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -12,6 +13,7 @@ import com.schooldashboard.integration.IntegrationFailure;
 import com.schooldashboard.model.CalendarEvent;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.net.URI;
 import java.util.List;
 import org.apache.hc.client5.http.classic.methods.HttpUriRequestBase;
 import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
@@ -102,6 +104,20 @@ class CalendarServiceTest {
 		ArgumentCaptor<ClassicHttpRequest> request = ArgumentCaptor.forClass(ClassicHttpRequest.class);
 		verify(client).executeOpen(any(HttpHost.class), request.capture(), any(HttpClientContext.class));
 		assertTrue(((HttpUriRequestBase) request.getValue()).isCancelled());
+	}
+
+	@Test
+	void redirectPolicyStaysOnTheSameHostAndNeverDowngradesHttps() {
+		assertTrue(CalendarService.allowsEnvironmentRedirect("http", "127.0.0.1", 8080,
+				URI.create("http://127.0.0.1:8080/calendar.ics")));
+		assertTrue(CalendarService.allowsEnvironmentRedirect("http", "calendar.example", 80,
+				URI.create("https://calendar.example/calendar.ics")));
+		assertFalse(CalendarService.allowsEnvironmentRedirect("http", "127.0.0.1", 8080,
+				URI.create("http://169.254.169.254/latest/meta-data")));
+		assertFalse(CalendarService.allowsEnvironmentRedirect("http", "127.0.0.1", 8080,
+				URI.create("http://127.0.0.1:9090/calendar.ics")));
+		assertFalse(CalendarService.allowsEnvironmentRedirect("https", "calendar.example", 443,
+				URI.create("http://calendar.example/calendar.ics")));
 	}
 
 	@Test

@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.schooldashboard.config.CalendarProperties;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
@@ -48,6 +49,9 @@ class CalendarServiceIntegrationTest {
 	@Autowired
 	private ObjectMapper objectMapper;
 
+	@Autowired
+	private CalendarProperties calendarProperties;
+
 	@DynamicPropertySource
 	static void registerProperties(DynamicPropertyRegistry registry) throws IOException {
 		startServer();
@@ -72,6 +76,24 @@ class CalendarServiceIntegrationTest {
 		assertEquals(1, events.size());
 		assertEquals("Termin", events.get(0).path("summary").asText());
 		assertTrue(events.get(0).path("endDate").asLong() > events.get(0).path("startDate").asLong());
+	}
+
+	@Test
+	void redirectToAnotherHostIsNotFollowedAndRefreshFailsSafely() throws Exception {
+		integrations.refresh(Integration.CALENDAR);
+		String previous = publishedData.read(Integration.CALENDAR).orElseThrow();
+		String originalUrl = calendarProperties.getIcsUrl();
+		try {
+			calendarProperties.setIcsUrl("http://127.0.0.1:" + port + "/redirect-to-internal.ics");
+
+			IntegrationFailure failure = assertThrows(IntegrationFailure.class,
+					() -> integrations.refresh(Integration.CALENDAR));
+
+			assertEquals(IntegrationFailure.Code.SOURCE_UNAVAILABLE, failure.code());
+			assertEquals(previous, publishedData.read(Integration.CALENDAR).orElseThrow());
+		} finally {
+			calendarProperties.setIcsUrl(originalUrl);
+		}
 	}
 
 	@Test
@@ -132,6 +154,12 @@ class CalendarServiceIntegrationTest {
 		port = server.getAddress().getPort();
 		server.createContext("/redirect.ics", exchange -> {
 			exchange.getResponseHeaders().add("Location", "/calendar.ics");
+			exchange.sendResponseHeaders(302, -1);
+			exchange.close();
+		});
+		server.createContext("/redirect-to-internal.ics", exchange -> {
+			// Same machine, different host name: only a same-host redirect may be followed.
+			exchange.getResponseHeaders().add("Location", "http://localhost:" + port + "/calendar.ics");
 			exchange.sendResponseHeaders(302, -1);
 			exchange.close();
 		});
