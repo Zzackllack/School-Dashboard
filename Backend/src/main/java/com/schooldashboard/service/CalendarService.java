@@ -182,9 +182,9 @@ public class CalendarService {
 	}
 
 	/**
-	 * Environment feeds may live on private hosts, so a redirect must not be a
-	 * way to reach a different one. Only the same host is followed, and an
-	 * encrypted request never downgrades to plain HTTP.
+	 * Environment feeds may live on private hosts, so a redirect must not be a way
+	 * to reach a different one. Only the same host is followed, and an encrypted
+	 * request never downgrades to plain HTTP.
 	 */
 	static boolean allowsEnvironmentRedirect(String currentScheme, String currentHost, int currentPort, URI location) {
 		if (currentScheme == null || currentHost == null || location == null) {

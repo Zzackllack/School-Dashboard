@@ -138,12 +138,10 @@ class SubstitutionPlanServiceTest {
 		var prepared = service.prepare(List.of(pageOne, pageTwo));
 		service.archive(prepared);
 
-		assertEquals(List.of("1", "2"), prepared.plans().getFirst().getEntries().stream()
-				.map(SubstitutionEntry::getPeriod).toList());
-		assertEquals(List.of("1"),
-				first.getPlan().getEntries().stream().map(SubstitutionEntry::getPeriod).toList());
-		assertEquals(List.of("2"),
-				second.getPlan().getEntries().stream().map(SubstitutionEntry::getPeriod).toList());
+		assertEquals(List.of("1", "2"),
+				prepared.plans().getFirst().getEntries().stream().map(SubstitutionEntry::getPeriod).toList());
+		assertEquals(List.of("1"), first.getPlan().getEntries().stream().map(SubstitutionEntry::getPeriod).toList());
+		assertEquals(List.of("2"), second.getPlan().getEntries().stream().map(SubstitutionEntry::getPeriod).toList());
 		verify(persistence).store(pageOne, first.getPlan(), first.getRawHtml());
 		verify(persistence).store(pageTwo, second.getPlan(), second.getRawHtml());
 	}
