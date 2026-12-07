@@ -90,13 +90,14 @@ export function AdminIntegrationsPage() {
     key: string,
     action: () => Promise<AdminIntegrationsResponse>,
     successMessage: string,
-  ) {
+  ): Promise<boolean> {
     setBusy(key);
     setActionMessage(null);
     try {
       setSettings(await action());
       setActionMessage(successMessage);
       setLoadError(null);
+      return true;
     } catch (error) {
       setActionMessage(
         error instanceof Error
@@ -104,6 +105,7 @@ export function AdminIntegrationsPage() {
           : "Die Änderung konnte nicht gespeichert werden.",
       );
       await loadSettings();
+      return false;
     } finally {
       setBusy(null);
     }
@@ -114,9 +116,7 @@ export function AdminIntegrationsPage() {
     if (!settings) return;
     const username = dsbUsername;
     const password = dsbPassword;
-    setDsbUsername("");
-    setDsbPassword("");
-    await runAction(
+    const saved = await runAction(
       "dsb-save",
       () =>
         updateDsbIntegration({
@@ -126,14 +126,17 @@ export function AdminIntegrationsPage() {
         }),
       "DSB-Zugangsdaten wurden gespeichert.",
     );
+    if (saved) {
+      setDsbUsername("");
+      setDsbPassword("");
+    }
   }
 
   async function submitCalendar(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!settings) return;
     const url = calendarUrl.trim();
-    setCalendarUrl("");
-    await runAction(
+    const saved = await runAction(
       "calendar-save",
       () =>
         updateCalendarIntegration({
@@ -142,6 +145,9 @@ export function AdminIntegrationsPage() {
         }),
       "Kalender-Adresse wurde gespeichert.",
     );
+    if (saved) {
+      setCalendarUrl("");
+    }
   }
 
   async function restore(integration: "dsb" | "calendar") {
@@ -484,6 +490,9 @@ function integrationIssueLabel(issue: string) {
     DSB_AUTH_REJECTED: "Anmeldung an DSBmobile abgelehnt.",
     INVALID_SOURCE_DATA: "Quelle hat ungültige Daten geliefert.",
     SETTINGS_UNAVAILABLE: "Einstellungen derzeit nicht verfügbar.",
+    CALENDAR_URL_NOT_ALLOWED: "Kalender-Adresse ist nicht erlaubt.",
+    SOURCE_NOT_CONFIGURED: "Keine Quelle konfiguriert.",
+    REFRESH_BUSY: "Aktualisierung läuft bereits.",
   };
   return labels[issue] ?? "Letzter Abruf fehlgeschlagen.";
 }
