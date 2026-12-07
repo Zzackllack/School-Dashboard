@@ -122,7 +122,7 @@ function isApiStatusError(error: unknown, status: number): boolean {
   );
 }
 
-async function getAdminCsrfHeaders(
+export async function getAdminCsrfHeaders(
   initialHeaders?: HeadersInit,
 ): Promise<Headers> {
   const csrf = await fetchJson<CsrfTokenResponse>("/admin/auth/csrf");

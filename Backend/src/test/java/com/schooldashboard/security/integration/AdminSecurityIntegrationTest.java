@@ -1,6 +1,7 @@
 package com.schooldashboard.security.integration;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.mockito.Mockito.doReturn;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -23,6 +24,7 @@ import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 @SpringBootTest(properties = {"spring.task.scheduling.enabled=false", "dsb.username=test", "dsb.password=test",
 		"calendar.ics-url=", "security.admin.bootstrap.enabled=true", "security.admin.bootstrap.username=test-admin",
@@ -37,10 +39,10 @@ public class AdminSecurityIntegrationTest {
 	private ObjectMapper objectMapper;
 
 	@Autowired
-	private AppUserRepository appUserRepository;
-
-	@Autowired
 	private AppRoleRepository appRoleRepository;
+
+	@MockitoSpyBean
+	private AppUserRepository appUserRepository;
 
 	@Autowired
 	private PasswordEncoder passwordEncoder;
@@ -153,6 +155,25 @@ public class AdminSecurityIntegrationTest {
 
 		MockHttpSession sessionAfterFailedUpdate = login("test-admin", "test-admin-password");
 		assertNotNull(sessionAfterFailedUpdate);
+	}
+
+	@Test
+	public void duplicateUsernameDuringSaveReturnsConflictInsteadOfServerError() throws Exception {
+		MockHttpSession adminSession = login("test-admin", "test-admin-password");
+		AppUserEntity conflicting = new AppUserEntity("raced-admin", passwordEncoder.encode("other-password"));
+		appUserRepository.saveAndFlush(conflicting);
+		try {
+			// Simulate the race: the pre-check misses a user created just before the save.
+			doReturn(false).when(appUserRepository).existsByUsername("raced-admin");
+
+			mockMvc.perform(post("/api/admin/auth/credentials").with(csrf()).session(adminSession)
+					.contentType(MediaType.APPLICATION_JSON)
+					.content(objectMapper.writeValueAsString(
+							new CredentialUpdatePayload("test-admin-password", "raced-admin", null))))
+					.andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("USERNAME_TAKEN"));
+		} finally {
+			appUserRepository.delete(conflicting);
+		}
 	}
 
 	@Test

@@ -20,13 +20,14 @@ const STRIPPED_RESPONSE_HEADERS = [
 ];
 
 export async function proxyGetRequest(
-  method: "GET" | "POST" | "PATCH" | "DELETE",
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   upstreamPath: string,
   request: Request,
   resourceName: string,
+  timeoutMs = UPSTREAM_TIMEOUT_MS,
 ): Promise<Response> {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
     const init: RequestInit = {
@@ -87,17 +88,28 @@ export async function proxyGetRequest(
 export function createProxyGetHandler(
   upstreamPath: string,
   resourceName: string,
+  timeoutMs = UPSTREAM_TIMEOUT_MS,
 ) {
   return async ({ request }: { request: Request }) =>
-    proxyGetRequest("GET", upstreamPath, request, resourceName);
+    proxyGetRequest("GET", upstreamPath, request, resourceName, timeoutMs);
 }
 
 export function createProxyPostHandler(
   upstreamPath: string,
   resourceName: string,
+  timeoutMs = UPSTREAM_TIMEOUT_MS,
 ) {
   return async ({ request }: { request: Request }) =>
-    proxyGetRequest("POST", upstreamPath, request, resourceName);
+    proxyGetRequest("POST", upstreamPath, request, resourceName, timeoutMs);
+}
+
+export function createProxyPutHandler(
+  upstreamPath: string,
+  resourceName: string,
+  timeoutMs = UPSTREAM_TIMEOUT_MS,
+) {
+  return async ({ request }: { request: Request }) =>
+    proxyGetRequest("PUT", upstreamPath, request, resourceName, timeoutMs);
 }
 
 export function createProxyPatchHandler(

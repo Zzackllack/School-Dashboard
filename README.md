@@ -149,6 +149,8 @@ Session and cookie notes:
 - `SERVER_SERVLET_SESSION_TIMEOUT` can set the container session timeout; the shorter timeout effectively applies.
 - If `SECURITY_CORS_ALLOWED_ORIGINS` includes `http://localhost`, set `SERVER_SERVLET_SESSION_COOKIE_SECURE=false` for local HTTP cookie-based auth.
 
+The admin area can manage DSBmobile credentials and the iCalendar feed after deployment setup. See the [integration operations guide](docs/agents/integration-operations.md) for key management, staff access, and recovery.
+
 Flyway runs automatically on startup. Production PostgreSQL migrations live under `Backend/src/main/resources/db/migration/postgresql`; local H2 migrations live under `Backend/src/main/resources/db/migration/h2`.
 
 Useful commands:

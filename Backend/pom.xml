@@ -127,6 +127,18 @@
             <artifactId>spring-boot-restclient</artifactId>
         </dependency>
 
+        <!-- Managed by Spring Boot; used for host validation at the connection resolver. -->
+        <dependency>
+            <groupId>org.apache.httpcomponents.client5</groupId>
+            <artifactId>httpclient5</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>dnsjava</groupId>
+            <artifactId>dnsjava</artifactId>
+            <version>3.6.5</version>
+        </dependency>
+
         <dependency>
             <groupId>com.google.code.gson</groupId>
             <artifactId>gson</artifactId>
