@@ -32,6 +32,7 @@ import org.springframework.security.web.authentication.logout.SecurityContextLog
 import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -137,12 +138,7 @@ public class AdminAuthController {
 		if (hasNewPassword) {
 			userEntity.setPasswordHash(passwordEncoder.encode(rawNewPassword));
 		}
-		try {
-			appUserRepository.saveAndFlush(userEntity);
-		} catch (DataIntegrityViolationException exception) {
-			return ResponseEntity.status(HttpStatus.CONFLICT)
-					.body(errorResponse("USERNAME_TAKEN", "Username is already in use", servletRequest));
-		}
+		appUserRepository.saveAndFlush(userEntity);
 
 		AppUserPrincipal principal = AppUserPrincipal.fromEntity(userEntity);
 		UsernamePasswordAuthenticationToken updatedAuthentication = UsernamePasswordAuthenticationToken
@@ -159,6 +155,14 @@ public class AdminAuthController {
 		securityContextRepository.saveContext(securityContext, servletRequest, servletResponse);
 
 		return ResponseEntity.ok(toAuthStatusResponse(updatedAuthentication));
+	}
+
+	@ExceptionHandler(DataIntegrityViolationException.class)
+	public ResponseEntity<?> handleDataIntegrityViolation(DataIntegrityViolationException exception,
+			HttpServletRequest servletRequest) {
+		// The unique username constraint is the only expected integrity failure here.
+		return ResponseEntity.status(HttpStatus.CONFLICT)
+				.body(errorResponse("USERNAME_TAKEN", "Username is already in use", servletRequest));
 	}
 
 	@GetMapping("/me")

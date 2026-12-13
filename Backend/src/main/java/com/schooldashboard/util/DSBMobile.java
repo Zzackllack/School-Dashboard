@@ -30,7 +30,9 @@ import java.io.Serializable;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
@@ -39,6 +41,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -46,7 +49,23 @@ import com.google.gson.JsonObject;
 public class DSBMobile implements Serializable {
 
 	private static final long serialVersionUID = -5265820858352981519L;
-	private static final Gson gson = new Gson();
+	private static final Gson gson = new GsonBuilder().disableHtmlEscaping().create();
+
+	private static final int MAX_RESPONSE_CHARS = 4 * 1024 * 1024;
+	private static final long RESPONSE_BUDGET_NANOS = Duration.ofSeconds(15).toNanos();
+
+	public static final class ResultException extends RuntimeException {
+		private final int resultCode;
+
+		ResultException(int resultCode) {
+			super("DSB rejected the request (result " + resultCode + ")");
+			this.resultCode = resultCode;
+		}
+
+		public int resultCode() {
+			return resultCode;
+		}
+	}
 
 	private final HashMap<String, Object> args = new HashMap<>();
 
@@ -69,8 +88,7 @@ public class DSBMobile implements Serializable {
 
 		int resultCode = mainObject.get("Resultcode").getAsInt();
 		if (resultCode != 0)
-			throw new RuntimeException("Server returned result code is " + resultCode + ": "
-					+ mainObject.get("ResultStatusInfo").getAsString());
+			throw new ResultException(resultCode);
 
 		JsonObject contentObject = findJsonObjectByTitle(mainObject.get("ResultMenuItems").getAsJsonArray(), "Inhalte");
 		Objects.requireNonNull(contentObject, "Server response doesn't contain content!");
@@ -108,8 +126,7 @@ public class DSBMobile implements Serializable {
 
 		int resultCode = mainObject.get("Resultcode").getAsInt();
 		if (resultCode != 0)
-			throw new RuntimeException("Server returned result code is " + resultCode + ": "
-					+ mainObject.get("ResultStatusInfo").getAsString());
+			throw new ResultException(resultCode);
 
 		JsonObject contentObject = findJsonObjectByTitle(mainObject.get("ResultMenuItems").getAsJsonArray(), "Inhalte");
 		Objects.requireNonNull(contentObject, "Server response doesn't contain content!");
@@ -140,6 +157,7 @@ public class DSBMobile implements Serializable {
 		try {
 			connection = openConnection(getEndpointUrl());
 			connection.setRequestMethod("POST");
+			connection.setInstanceFollowRedirects(false);
 			connection.addRequestProperty("User-Agent",
 					"Dalvik/2.1.0 (Linux; U; Android 8.1.0; Nexus 4 Build/OPM7.181205.001)");
 			connection.addRequestProperty("Accept-Encoding", "gzip, deflate");
@@ -149,13 +167,20 @@ public class DSBMobile implements Serializable {
 
 			connection.setDoOutput(true);
 			try (java.io.OutputStream out = connection.getOutputStream()) {
-				out.write(packageArgs().getBytes("UTF-8"));
+				out.write(packageArgs().getBytes(StandardCharsets.UTF_8));
 			}
 
 			StringBuilder builder = new StringBuilder();
-			try (Reader in = new BufferedReader(new InputStreamReader(connection.getInputStream(), "UTF-8"))) {
-				for (int c; (c = in.read()) >= 0;) {
-					builder.append((char) c);
+			long startedAt = System.nanoTime();
+			try (Reader in = new BufferedReader(
+					new InputStreamReader(connection.getInputStream(), StandardCharsets.UTF_8))) {
+				char[] buffer = new char[8192];
+				for (int count; (count = in.read(buffer)) != -1;) {
+					if (builder.length() + count > MAX_RESPONSE_CHARS
+							|| System.nanoTime() - startedAt > RESPONSE_BUDGET_NANOS) {
+						throw new IOException("DSB response exceeded its budget");
+					}
+					builder.append(buffer, 0, count);
 				}
 			}
 
@@ -184,12 +209,14 @@ public class DSBMobile implements Serializable {
 		args.put("LastUpdate", date);
 
 		HashMap<String, Object> innerArgs = new HashMap<>();
-		innerArgs.put("Data", Base64.encode(unescapeString(gson.toJson(args))));
+		// Escape credential values exactly once, in the JSON document inside the
+		// compressed envelope.
+		innerArgs.put("Data", Base64.encode(gson.toJson(args)));
 		innerArgs.put("DataType", 1);
 
 		HashMap<String, Object> outerArgs = new HashMap<>();
 		outerArgs.put("req", innerArgs);
-		return unescapeString(gson.toJson(outerArgs));
+		return gson.toJson(outerArgs);
 	}
 
 	private JsonObject findJsonObjectByTitle(JsonArray sourceArray, String title) {
@@ -211,67 +238,6 @@ public class DSBMobile implements Serializable {
 
 	private String getFormattedTime(Date date) {
 		return new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSZ", Locale.ENGLISH).format(date);
-	}
-
-	private String unescapeString(String text) {
-		StringBuilder builder = new StringBuilder(text.length());
-		for (int i = 0; i < text.length(); i++) {
-			char ch = text.charAt(i);
-			if (ch == '\\') {
-				char nextChar = (i == text.length() - 1) ? '\\' : text.charAt(i + 1);
-
-				// Octal escape?
-				if (nextChar >= '0' && nextChar <= '7') {
-					String code = "" + nextChar;
-					i++;
-
-					if ((i < text.length() - 1) && text.charAt(i + 1) >= '0' && text.charAt(i + 1) <= '7') {
-						code += text.charAt(i + 1);
-						i++;
-
-						if ((i < text.length() - 1) && text.charAt(i + 1) >= '0' && text.charAt(i + 1) <= '7') {
-							code += text.charAt(i + 1);
-							i++;
-						}
-					}
-
-					builder.append((char) Integer.parseInt(code, 8));
-					continue;
-				}
-
-				switch (nextChar) {
-					case '\\' -> ch = '\\';
-					case 'b' -> ch = '\b';
-					case 'f' -> ch = '\f';
-					case 'n' -> ch = '\n';
-					case 'r' -> ch = '\r';
-					case 't' -> ch = '\t';
-					case '\"' -> ch = '\"';
-					case '\'' -> ch = '\'';
-					// Hex Unicode: u????
-					case 'u' -> {
-						if (i >= text.length() - 5) {
-							ch = 'u';
-							break;
-						}
-						int code = Integer.parseInt(
-								"" + text.charAt(i + 2) + text.charAt(i + 3) + text.charAt(i + 4) + text.charAt(i + 5),
-								16);
-						builder.append(Character.toChars(code));
-						i += 5;
-						continue;
-					}
-					default -> {
-					}
-				}
-
-				i++;
-			}
-
-			builder.append(ch);
-		}
-
-		return builder.toString();
 	}
 
 	public class TimeTable implements Serializable {

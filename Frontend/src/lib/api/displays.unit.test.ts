@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   adminLogin,
+  adminLogout,
   approveDisplayEnrollment,
   createEnrollment,
   createEnrollmentCode,
@@ -125,6 +126,47 @@ describe("display api client", () => {
     expect(requestInit.body).toContain("admin");
     const headers = new Headers(requestInit.headers);
     expect(headers.get("x-csrf-token")).toBe("csrf-123");
+  });
+
+  it("does not send logout without a valid CSRF token", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response("forbidden", { status: 403 }));
+
+    await expect(adminLogout()).rejects.toThrow("API error: 403 - forbidden");
+    expect(fetchSpy).toHaveBeenCalledOnce();
+    expect(fetchSpy).toHaveBeenCalledWith("/api/admin/auth/csrf", undefined);
+  });
+
+  it("rejects logout when the server does not confirm it", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            headerName: "X-CSRF-TOKEN",
+            parameterName: "_csrf",
+            token: "csrf-123",
+          }),
+          {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response("session still active", { status: 500 }),
+      );
+
+    await expect(adminLogout()).rejects.toThrow(
+      "API error: 500 - session still active",
+    );
+
+    const [, init] = fetchSpy.mock.calls[1] ?? [];
+    expect(init).toMatchObject({ method: "POST" });
+    expect(new Headers((init as RequestInit).headers).get("x-csrf-token")).toBe(
+      "csrf-123",
+    );
   });
 
   it("validates session with credentialed request", async () => {
