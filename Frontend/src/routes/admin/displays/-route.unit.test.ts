@@ -8,12 +8,23 @@ describe("admin displays route guard", () => {
   });
 
   it("skips auth fetch during server-side preloading", async () => {
+    const originalWindow = globalThis.window;
+    Object.defineProperty(globalThis, "window", {
+      value: undefined,
+      configurable: true,
+    });
     const authSpy = vi.spyOn(displaysApi, "getAdminAuthStatus");
-
-    await expect(Route.options.beforeLoad?.({} as never)).resolves.toBe(
-      undefined,
-    );
-    expect(authSpy).not.toHaveBeenCalled();
+    try {
+      await expect(Route.options.beforeLoad?.({} as never)).resolves.toBe(
+        undefined,
+      );
+      expect(authSpy).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(globalThis, "window", {
+        value: originalWindow,
+        configurable: true,
+      });
+    }
   });
 
   it("redirects to login when unauthenticated in browser", async () => {
