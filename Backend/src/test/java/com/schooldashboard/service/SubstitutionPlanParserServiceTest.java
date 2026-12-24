@@ -28,7 +28,7 @@ public class SubstitutionPlanParserServiceTest {
 	private static String baseUrl;
 
 	private static final String HTML = "<html><div class='mon_title'>01.01.2024</div>"
-			+ "<table class='info'><tr class='info'>Info1</tr><tr class='info'>Info2</tr></table>"
+			+ "<table class='info'><tr class='info'><td>Info1</td></tr><tr class='info'><td>Info2</td></tr></table>"
 			+ "<h2>Nachrichten zum Tag</h2><p>News1</p><p>News2</p>"
 			+ "<table class='mon_list'><tr class='list'><th>Klasse</th><th>Stunde</th><th>Bemerkung</th></tr>"
 			+ "<tr class='list odd'><td>10A</td><td>1</td><td>Bem</td></tr></table></html>";
