@@ -12,6 +12,9 @@ import java.lang.reflect.Method;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.junit.jupiter.api.AfterAll;
@@ -21,6 +24,7 @@ import org.junit.jupiter.api.Test;
 public class SubstitutionPlanParserServiceTest {
 
 	private static HttpServer server;
+	private static ExecutorService serverExecutor;
 	private static String baseUrl;
 
 	private static final String HTML = "<html><div class='mon_title'>01.01.2024</div>"
@@ -50,11 +54,54 @@ public class SubstitutionPlanParserServiceTest {
 	@BeforeAll
 	public static void startServer() throws IOException {
 		server = HttpServer.create(new InetSocketAddress(0), 0);
+		serverExecutor = Executors.newCachedThreadPool();
+		server.setExecutor(serverExecutor);
 		server.createContext("/plan", e -> respond(e, HTML));
 		server.createContext("/explicit", e -> respond(e, fixture("untis-2026-explicit-columns.html")));
 		server.createContext("/grouped", e -> respond(e, fixture("untis-2027-grouped-columns.html")));
 		server.createContext("/empty", e -> respond(e, fixture("untis-empty-plan.html")));
 		server.createContext("/unsupported", e -> respond(e, fixture("untis-unsupported-layout.html")));
+		server.createContext("/redirect-with-body", e -> {
+			e.getResponseHeaders().set("Location", "/plan");
+			byte[] body = "redirect response body".getBytes(StandardCharsets.UTF_8);
+			e.sendResponseHeaders(302, body.length);
+			try (OutputStream out = e.getResponseBody()) {
+				out.write(body);
+			}
+		});
+		server.createContext("/latin1", e -> {
+			String html = "<table class='mon_list'><tr class='list'><th>Klasse</th><th>Text</th></tr>"
+					+ "<tr class='list odd'><td>10a</td><td>Größe</td></tr></table>";
+			byte[] body = html.getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+			e.getResponseHeaders().set("Content-Type", "text/html; charset=ISO-8859-1");
+			e.sendResponseHeaders(200, body.length);
+			try (OutputStream out = e.getResponseBody()) {
+				out.write(body);
+			}
+		});
+		server.createContext("/oversized", e -> {
+			byte[] body = new byte[2 * 1024 * 1024 + 1];
+			java.util.Arrays.fill(body, (byte) ' ');
+			e.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");
+			e.sendResponseHeaders(200, body.length);
+			try (OutputStream out = e.getResponseBody()) {
+				out.write(body);
+			}
+		});
+		server.createContext("/stalled-body", e -> {
+			e.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");
+			e.sendResponseHeaders(200, 15);
+			try (OutputStream out = e.getResponseBody()) {
+				out.write("<html>".getBytes(StandardCharsets.UTF_8));
+				out.flush();
+				Thread.sleep(2_000);
+				out.write("ok</html>".getBytes(StandardCharsets.UTF_8));
+			} catch (IOException ignored) {
+				// The client cancels the stalled response when its body deadline expires.
+			} catch (InterruptedException interrupted) {
+				Thread.currentThread().interrupt();
+			}
+		});
 		server.start();
 		baseUrl = "http://localhost:" + server.getAddress().getPort() + "/plan";
 	}
@@ -62,6 +109,7 @@ public class SubstitutionPlanParserServiceTest {
 	@AfterAll
 	public static void stopServer() {
 		server.stop(0);
+		serverExecutor.shutdownNow();
 	}
 
 	@Test
@@ -76,6 +124,42 @@ public class SubstitutionPlanParserServiceTest {
 		assertEquals("News1", plan.getNews().getNewsItems().get(0));
 		assertEquals("News2", plan.getNews().getNewsItems().get(1));
 		assertFalse(plan.getNews().getNewsItems().stream().anyMatch(item -> item.contains("10A")));
+	}
+
+	@Test
+	public void cancelsStalledBodyAndCanFetchHealthyDocumentAfterward() {
+		SubstitutionPlanParserService svc = new SubstitutionPlanParserService();
+		long startedAt = System.nanoTime();
+
+		assertThrows(RuntimeException.class, () -> svc.parsePlanDocumentFromUrl(url("/stalled-body"), 250));
+		assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt) < 1_000,
+				"body read should stop close to the configured request deadline");
+		assertEquals("01.01.2024", svc.parsePlanDocumentFromUrl(baseUrl).getPlan().getDate());
+	}
+
+	@Test
+	public void rejectsRedirectWithNonemptyBody() {
+		assertThrows(RuntimeException.class,
+				() -> new SubstitutionPlanParserService().parsePlanDocumentFromUrl(url("/redirect-with-body"), 500));
+	}
+
+	@Test
+	public void honorsResponseCharsetWhenParsingDocumentBytes() {
+		ParsedPlanDocument parsed = new SubstitutionPlanParserService().parsePlanDocumentFromUrl(url("/latin1"));
+
+		assertEquals("Größe", parsed.getPlan().getEntries().getFirst().getComment());
+	}
+
+	@Test
+	public void rejectsAnOversizedDocumentWhileReadingItsBody() {
+		RuntimeException failure = assertThrows(RuntimeException.class,
+				() -> new SubstitutionPlanParserService().parsePlanDocumentFromUrl(url("/oversized")));
+		Throwable cause = failure;
+		while (cause.getCause() != null) {
+			cause = cause.getCause();
+		}
+
+		assertEquals("Substitution document exceeds the size limit", cause.getMessage());
 	}
 
 	@Test

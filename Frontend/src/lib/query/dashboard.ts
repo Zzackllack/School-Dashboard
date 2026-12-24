@@ -3,6 +3,7 @@ import {
   calendarEventsQueryOptions,
   substitutionPlansQueryOptions,
 } from "../api/dashboard";
+import { getSubstitutionStatus } from "../api/integrations";
 
 export async function prefetchDashboardData(queryClient: QueryClient) {
   const results = await Promise.allSettled([
@@ -17,3 +18,11 @@ export async function prefetchDashboardData(queryClient: QueryClient) {
     }
   }
 }
+
+export const substitutionStatusQueryOptions = {
+  queryKey: ["substitution-status"],
+  queryFn: getSubstitutionStatus,
+  refetchInterval: 5 * 60 * 1000,
+  refetchIntervalInBackground: true,
+  retry: false,
+};

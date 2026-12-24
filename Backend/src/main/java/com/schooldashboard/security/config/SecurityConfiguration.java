@@ -1,6 +1,7 @@
 package com.schooldashboard.security.config;
 
 import com.schooldashboard.security.auth.AppUserDetailsService;
+import com.schooldashboard.security.auth.IntegrationAccess;
 import com.schooldashboard.security.web.RestAccessDeniedHandler;
 import com.schooldashboard.security.web.RestAuthenticationEntryPoint;
 import org.springframework.boot.security.autoconfigure.actuate.web.servlet.EndpointRequest;
@@ -74,7 +75,7 @@ public class SecurityConfiguration {
 	@Bean
 	@Order(2)
 	public SecurityFilterChain adminSecurityFilterChain(HttpSecurity http,
-			SecurityContextRepository securityContextRepository) throws Exception {
+			SecurityContextRepository securityContextRepository, IntegrationAccess integrationAccess) throws Exception {
 		http.securityMatcher("/api/admin/**").cors(Customizer.withDefaults())
 				.csrf(csrf -> csrf.csrfTokenRepository(CookieCsrfTokenRepository.withHttpOnlyFalse()))
 				.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED))
@@ -83,7 +84,10 @@ public class SecurityConfiguration {
 				.authorizeHttpRequests(authorize -> authorize.requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
 						.requestMatchers("/api/admin/auth/login", "/api/admin/auth/csrf").permitAll()
 						.requestMatchers("/api/admin/auth/logout", "/api/admin/auth/me").authenticated()
-						.requestMatchers("/api/admin/**").hasRole("ADMIN").anyRequest().denyAll())
+						.requestMatchers("/api/admin/integrations", "/api/admin/integrations/**",
+								"/api/admin/auth/credentials")
+						.access(integrationAccess).requestMatchers("/api/admin/**").hasRole("ADMIN").anyRequest()
+						.denyAll())
 				.exceptionHandling(exceptionHandling -> exceptionHandling
 						.authenticationEntryPoint(authenticationEntryPoint).accessDeniedHandler(accessDeniedHandler))
 				.formLogin(formLogin -> formLogin.disable()).httpBasic(httpBasic -> httpBasic.disable());

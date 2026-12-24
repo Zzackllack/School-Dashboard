@@ -23,6 +23,9 @@ export const Route = createFileRoute("/admin/surveys/")({
     if (!authStatus.authenticated) {
       throw redirect({ to: "/admin/login" as never });
     }
+    if (!authStatus.roles.includes("ROLE_ADMIN")) {
+      throw redirect({ to: "/admin/integrations" });
+    }
   },
   component: AdminSurveysPage,
 });

@@ -14,6 +14,9 @@ export const Route = createFileRoute("/admin/displays")({
     if (!authStatus.authenticated) {
       throw redirect({ to: "/admin/login" });
     }
+    if (!authStatus.roles.includes("ROLE_ADMIN")) {
+      throw redirect({ to: "/admin/integrations" });
+    }
   },
   component: AdminDisplaysLayout,
 });

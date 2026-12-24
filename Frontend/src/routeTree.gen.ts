@@ -15,6 +15,7 @@ import { Route as SetupRouteRouteImport } from './routes/setup/route'
 import { Route as ThrowErrorRouteImport } from './routes/throw-error'
 import { Route as AdminIndexRouteImport } from './routes/admin/index'
 import { Route as AdminDisplaysRouteRouteImport } from './routes/admin/displays/route'
+import { Route as AdminIntegrationsRouteImport } from './routes/admin/integrations'
 import { Route as AdminLoginRouteImport } from './routes/admin/login'
 import { Route as DisplayDisplayIdRouteImport } from './routes/display/$displayId'
 import { Route as RueckmeldungDisplayIdRouteImport } from './routes/rueckmeldung/$displayId'
@@ -25,10 +26,12 @@ import { Route as AdminDisplaysDisplayIdRouteImport } from './routes/admin/displ
 import { Route as AdminDisplaysPendingRouteImport } from './routes/admin/displays/pending'
 import { Route as AdminSurveysIndexRouteImport } from './routes/admin/surveys/index'
 import { Route as ApiAdminDisplaysRouteRouteImport } from './routes/api/admin/displays/route'
+import { Route as ApiAdminIntegrationsRouteImport } from './routes/api/admin/integrations'
 import { Route as ApiAdminSurveysRouteImport } from './routes/api/admin/surveys'
 import { Route as ApiCalendarEventsRouteImport } from './routes/api/calendar/events'
 import { Route as ApiDisplaysSessionRouteImport } from './routes/api/displays/session'
 import { Route as ApiSubstitutionPlansRouteImport } from './routes/api/substitution/plans'
+import { Route as ApiSubstitutionStatusRouteImport } from './routes/api/substitution/status'
 import { Route as ApiSurveysSubmissionsRouteImport } from './routes/api/surveys/submissions'
 import { Route as ApiWarningsCurrentRouteImport } from './routes/api/warnings/current'
 import { Route as ApiAdminAuthCredentialsRouteImport } from './routes/api/admin/auth/credentials'
@@ -40,11 +43,14 @@ import { Route as ApiAdminDisplaysDisplayIdRouteRouteImport } from './routes/api
 import { Route as ApiAdminDisplaysAuditLogsRouteImport } from './routes/api/admin/displays/audit-logs'
 import { Route as ApiAdminDisplaysEnrollmentCodesRouteImport } from './routes/api/admin/displays/enrollment-codes'
 import { Route as ApiAdminDisplaysEnrollmentsRouteRouteImport } from './routes/api/admin/displays/enrollments/route'
+import { Route as ApiAdminIntegrationsIntegrationRouteImport } from './routes/api/admin/integrations/$integration'
 import { Route as ApiDisplaysEnrollmentsIndexRouteImport } from './routes/api/displays/enrollments/index'
 import { Route as ApiDisplaysEnrollmentsRequestIdRouteImport } from './routes/api/displays/enrollments/$requestId'
 import { Route as ApiSurveysDisplaysDisplayIdRouteImport } from './routes/api/surveys/displays/$displayId'
 import { Route as ApiTransportStopsNearbyRouteImport } from './routes/api/transport/stops/nearby'
 import { Route as ApiAdminDisplaysDisplayIdRevokeSessionRouteImport } from './routes/api/admin/displays/$displayId/revoke-session'
+import { Route as ApiAdminIntegrationsIntegrationRefreshRouteImport } from './routes/api/admin/integrations/$integration/refresh'
+import { Route as ApiAdminIntegrationsIntegrationRestoreRouteImport } from './routes/api/admin/integrations/$integration/restore'
 import { Route as ApiTransportStopsStopIdDeparturesRouteImport } from './routes/api/transport/stops/$stopId/departures'
 import { Route as ApiAdminDisplaysEnrollmentsRequestIdApproveRouteImport } from './routes/api/admin/displays/enrollments/$requestId/approve'
 import { Route as ApiAdminDisplaysEnrollmentsRequestIdRejectRouteImport } from './routes/api/admin/displays/enrollments/$requestId/reject'
@@ -77,6 +83,11 @@ const AdminIndexRoute = AdminIndexRouteImport.update({
 const AdminDisplaysRouteRoute = AdminDisplaysRouteRouteImport.update({
   id: '/displays',
   path: '/displays',
+  getParentRoute: () => AdminRouteRoute,
+} as any)
+const AdminIntegrationsRoute = AdminIntegrationsRouteImport.update({
+  id: '/integrations',
+  path: '/integrations',
   getParentRoute: () => AdminRouteRoute,
 } as any)
 const AdminLoginRoute = AdminLoginRouteImport.update({
@@ -129,6 +140,11 @@ const ApiAdminDisplaysRouteRoute = ApiAdminDisplaysRouteRouteImport.update({
   path: '/api/admin/displays',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiAdminIntegrationsRoute = ApiAdminIntegrationsRouteImport.update({
+  id: '/api/admin/integrations',
+  path: '/api/admin/integrations',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiAdminSurveysRoute = ApiAdminSurveysRouteImport.update({
   id: '/api/admin/surveys',
   path: '/api/admin/surveys',
@@ -147,6 +163,11 @@ const ApiDisplaysSessionRoute = ApiDisplaysSessionRouteImport.update({
 const ApiSubstitutionPlansRoute = ApiSubstitutionPlansRouteImport.update({
   id: '/api/substitution/plans',
   path: '/api/substitution/plans',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiSubstitutionStatusRoute = ApiSubstitutionStatusRouteImport.update({
+  id: '/api/substitution/status',
+  path: '/api/substitution/status',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiSurveysSubmissionsRoute = ApiSurveysSubmissionsRouteImport.update({
@@ -208,6 +229,12 @@ const ApiAdminDisplaysEnrollmentsRouteRoute =
     path: '/enrollments',
     getParentRoute: () => ApiAdminDisplaysRouteRoute,
   } as any)
+const ApiAdminIntegrationsIntegrationRoute =
+  ApiAdminIntegrationsIntegrationRouteImport.update({
+    id: '/$integration',
+    path: '/$integration',
+    getParentRoute: () => ApiAdminIntegrationsRoute,
+  } as any)
 const ApiDisplaysEnrollmentsIndexRoute =
   ApiDisplaysEnrollmentsIndexRouteImport.update({
     id: '/api/displays/enrollments/',
@@ -237,6 +264,18 @@ const ApiAdminDisplaysDisplayIdRevokeSessionRoute =
     path: '/revoke-session',
     getParentRoute: () => ApiAdminDisplaysDisplayIdRouteRoute,
   } as any)
+const ApiAdminIntegrationsIntegrationRefreshRoute =
+  ApiAdminIntegrationsIntegrationRefreshRouteImport.update({
+    id: '/refresh',
+    path: '/refresh',
+    getParentRoute: () => ApiAdminIntegrationsIntegrationRoute,
+  } as any)
+const ApiAdminIntegrationsIntegrationRestoreRoute =
+  ApiAdminIntegrationsIntegrationRestoreRouteImport.update({
+    id: '/restore',
+    path: '/restore',
+    getParentRoute: () => ApiAdminIntegrationsIntegrationRoute,
+  } as any)
 const ApiTransportStopsStopIdDeparturesRoute =
   ApiTransportStopsStopIdDeparturesRouteImport.update({
     id: '/api/transport/stops/$stopId/departures',
@@ -262,6 +301,7 @@ export interface FileRoutesByFullPath {
   '/setup': typeof SetupRouteRouteWithChildren
   '/throw-error': typeof ThrowErrorRoute
   '/admin/displays': typeof AdminDisplaysRouteRouteWithChildren
+  '/admin/integrations': typeof AdminIntegrationsRoute
   '/admin/login': typeof AdminLoginRoute
   '/display/$displayId': typeof DisplayDisplayIdRoute
   '/rueckmeldung/$displayId': typeof RueckmeldungDisplayIdRoute
@@ -271,10 +311,12 @@ export interface FileRoutesByFullPath {
   '/api/admin/displays': typeof ApiAdminDisplaysRouteRouteWithChildren
   '/admin/displays/$displayId': typeof AdminDisplaysDisplayIdRoute
   '/admin/displays/pending': typeof AdminDisplaysPendingRoute
+  '/api/admin/integrations': typeof ApiAdminIntegrationsRouteWithChildren
   '/api/admin/surveys': typeof ApiAdminSurveysRoute
   '/api/calendar/events': typeof ApiCalendarEventsRoute
   '/api/displays/session': typeof ApiDisplaysSessionRoute
   '/api/substitution/plans': typeof ApiSubstitutionPlansRoute
+  '/api/substitution/status': typeof ApiSubstitutionStatusRoute
   '/api/surveys/submissions': typeof ApiSurveysSubmissionsRoute
   '/api/warnings/current': typeof ApiWarningsCurrentRoute
   '/admin/displays/': typeof AdminDisplaysIndexRoute
@@ -288,11 +330,14 @@ export interface FileRoutesByFullPath {
   '/api/admin/auth/me': typeof ApiAdminAuthMeRoute
   '/api/admin/displays/audit-logs': typeof ApiAdminDisplaysAuditLogsRoute
   '/api/admin/displays/enrollment-codes': typeof ApiAdminDisplaysEnrollmentCodesRoute
+  '/api/admin/integrations/$integration': typeof ApiAdminIntegrationsIntegrationRouteWithChildren
   '/api/displays/enrollments/$requestId': typeof ApiDisplaysEnrollmentsRequestIdRoute
   '/api/surveys/displays/$displayId': typeof ApiSurveysDisplaysDisplayIdRoute
   '/api/transport/stops/nearby': typeof ApiTransportStopsNearbyRoute
   '/api/displays/enrollments/': typeof ApiDisplaysEnrollmentsIndexRoute
   '/api/admin/displays/$displayId/revoke-session': typeof ApiAdminDisplaysDisplayIdRevokeSessionRoute
+  '/api/admin/integrations/$integration/refresh': typeof ApiAdminIntegrationsIntegrationRefreshRoute
+  '/api/admin/integrations/$integration/restore': typeof ApiAdminIntegrationsIntegrationRestoreRoute
   '/api/transport/stops/$stopId/departures': typeof ApiTransportStopsStopIdDeparturesRoute
   '/api/admin/displays/enrollments/$requestId/approve': typeof ApiAdminDisplaysEnrollmentsRequestIdApproveRoute
   '/api/admin/displays/enrollments/$requestId/reject': typeof ApiAdminDisplaysEnrollmentsRequestIdRejectRoute
@@ -300,6 +345,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/throw-error': typeof ThrowErrorRoute
+  '/admin/integrations': typeof AdminIntegrationsRoute
   '/admin/login': typeof AdminLoginRoute
   '/display/$displayId': typeof DisplayDisplayIdRoute
   '/rueckmeldung/$displayId': typeof RueckmeldungDisplayIdRoute
@@ -309,10 +355,12 @@ export interface FileRoutesByTo {
   '/api/admin/displays': typeof ApiAdminDisplaysRouteRouteWithChildren
   '/admin/displays/$displayId': typeof AdminDisplaysDisplayIdRoute
   '/admin/displays/pending': typeof AdminDisplaysPendingRoute
+  '/api/admin/integrations': typeof ApiAdminIntegrationsRouteWithChildren
   '/api/admin/surveys': typeof ApiAdminSurveysRoute
   '/api/calendar/events': typeof ApiCalendarEventsRoute
   '/api/displays/session': typeof ApiDisplaysSessionRoute
   '/api/substitution/plans': typeof ApiSubstitutionPlansRoute
+  '/api/substitution/status': typeof ApiSubstitutionStatusRoute
   '/api/surveys/submissions': typeof ApiSurveysSubmissionsRoute
   '/api/warnings/current': typeof ApiWarningsCurrentRoute
   '/admin/displays': typeof AdminDisplaysIndexRoute
@@ -326,11 +374,14 @@ export interface FileRoutesByTo {
   '/api/admin/auth/me': typeof ApiAdminAuthMeRoute
   '/api/admin/displays/audit-logs': typeof ApiAdminDisplaysAuditLogsRoute
   '/api/admin/displays/enrollment-codes': typeof ApiAdminDisplaysEnrollmentCodesRoute
+  '/api/admin/integrations/$integration': typeof ApiAdminIntegrationsIntegrationRouteWithChildren
   '/api/displays/enrollments/$requestId': typeof ApiDisplaysEnrollmentsRequestIdRoute
   '/api/surveys/displays/$displayId': typeof ApiSurveysDisplaysDisplayIdRoute
   '/api/transport/stops/nearby': typeof ApiTransportStopsNearbyRoute
   '/api/displays/enrollments': typeof ApiDisplaysEnrollmentsIndexRoute
   '/api/admin/displays/$displayId/revoke-session': typeof ApiAdminDisplaysDisplayIdRevokeSessionRoute
+  '/api/admin/integrations/$integration/refresh': typeof ApiAdminIntegrationsIntegrationRefreshRoute
+  '/api/admin/integrations/$integration/restore': typeof ApiAdminIntegrationsIntegrationRestoreRoute
   '/api/transport/stops/$stopId/departures': typeof ApiTransportStopsStopIdDeparturesRoute
   '/api/admin/displays/enrollments/$requestId/approve': typeof ApiAdminDisplaysEnrollmentsRequestIdApproveRoute
   '/api/admin/displays/enrollments/$requestId/reject': typeof ApiAdminDisplaysEnrollmentsRequestIdRejectRoute
@@ -342,6 +393,7 @@ export interface FileRoutesById {
   '/setup': typeof SetupRouteRouteWithChildren
   '/throw-error': typeof ThrowErrorRoute
   '/admin/displays': typeof AdminDisplaysRouteRouteWithChildren
+  '/admin/integrations': typeof AdminIntegrationsRoute
   '/admin/login': typeof AdminLoginRoute
   '/display/$displayId': typeof DisplayDisplayIdRoute
   '/rueckmeldung/$displayId': typeof RueckmeldungDisplayIdRoute
@@ -351,10 +403,12 @@ export interface FileRoutesById {
   '/api/admin/displays': typeof ApiAdminDisplaysRouteRouteWithChildren
   '/admin/displays/$displayId': typeof AdminDisplaysDisplayIdRoute
   '/admin/displays/pending': typeof AdminDisplaysPendingRoute
+  '/api/admin/integrations': typeof ApiAdminIntegrationsRouteWithChildren
   '/api/admin/surveys': typeof ApiAdminSurveysRoute
   '/api/calendar/events': typeof ApiCalendarEventsRoute
   '/api/displays/session': typeof ApiDisplaysSessionRoute
   '/api/substitution/plans': typeof ApiSubstitutionPlansRoute
+  '/api/substitution/status': typeof ApiSubstitutionStatusRoute
   '/api/surveys/submissions': typeof ApiSurveysSubmissionsRoute
   '/api/warnings/current': typeof ApiWarningsCurrentRoute
   '/admin/displays/': typeof AdminDisplaysIndexRoute
@@ -368,11 +422,14 @@ export interface FileRoutesById {
   '/api/admin/auth/me': typeof ApiAdminAuthMeRoute
   '/api/admin/displays/audit-logs': typeof ApiAdminDisplaysAuditLogsRoute
   '/api/admin/displays/enrollment-codes': typeof ApiAdminDisplaysEnrollmentCodesRoute
+  '/api/admin/integrations/$integration': typeof ApiAdminIntegrationsIntegrationRouteWithChildren
   '/api/displays/enrollments/$requestId': typeof ApiDisplaysEnrollmentsRequestIdRoute
   '/api/surveys/displays/$displayId': typeof ApiSurveysDisplaysDisplayIdRoute
   '/api/transport/stops/nearby': typeof ApiTransportStopsNearbyRoute
   '/api/displays/enrollments/': typeof ApiDisplaysEnrollmentsIndexRoute
   '/api/admin/displays/$displayId/revoke-session': typeof ApiAdminDisplaysDisplayIdRevokeSessionRoute
+  '/api/admin/integrations/$integration/refresh': typeof ApiAdminIntegrationsIntegrationRefreshRoute
+  '/api/admin/integrations/$integration/restore': typeof ApiAdminIntegrationsIntegrationRestoreRoute
   '/api/transport/stops/$stopId/departures': typeof ApiTransportStopsStopIdDeparturesRoute
   '/api/admin/displays/enrollments/$requestId/approve': typeof ApiAdminDisplaysEnrollmentsRequestIdApproveRoute
   '/api/admin/displays/enrollments/$requestId/reject': typeof ApiAdminDisplaysEnrollmentsRequestIdRejectRoute
@@ -385,6 +442,7 @@ export interface FileRouteTypes {
     | '/setup'
     | '/throw-error'
     | '/admin/displays'
+    | '/admin/integrations'
     | '/admin/login'
     | '/display/$displayId'
     | '/rueckmeldung/$displayId'
@@ -394,10 +452,12 @@ export interface FileRouteTypes {
     | '/api/admin/displays'
     | '/admin/displays/$displayId'
     | '/admin/displays/pending'
+    | '/api/admin/integrations'
     | '/api/admin/surveys'
     | '/api/calendar/events'
     | '/api/displays/session'
     | '/api/substitution/plans'
+    | '/api/substitution/status'
     | '/api/surveys/submissions'
     | '/api/warnings/current'
     | '/admin/displays/'
@@ -411,11 +471,14 @@ export interface FileRouteTypes {
     | '/api/admin/auth/me'
     | '/api/admin/displays/audit-logs'
     | '/api/admin/displays/enrollment-codes'
+    | '/api/admin/integrations/$integration'
     | '/api/displays/enrollments/$requestId'
     | '/api/surveys/displays/$displayId'
     | '/api/transport/stops/nearby'
     | '/api/displays/enrollments/'
     | '/api/admin/displays/$displayId/revoke-session'
+    | '/api/admin/integrations/$integration/refresh'
+    | '/api/admin/integrations/$integration/restore'
     | '/api/transport/stops/$stopId/departures'
     | '/api/admin/displays/enrollments/$requestId/approve'
     | '/api/admin/displays/enrollments/$requestId/reject'
@@ -423,6 +486,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/throw-error'
+    | '/admin/integrations'
     | '/admin/login'
     | '/display/$displayId'
     | '/rueckmeldung/$displayId'
@@ -432,10 +496,12 @@ export interface FileRouteTypes {
     | '/api/admin/displays'
     | '/admin/displays/$displayId'
     | '/admin/displays/pending'
+    | '/api/admin/integrations'
     | '/api/admin/surveys'
     | '/api/calendar/events'
     | '/api/displays/session'
     | '/api/substitution/plans'
+    | '/api/substitution/status'
     | '/api/surveys/submissions'
     | '/api/warnings/current'
     | '/admin/displays'
@@ -449,11 +515,14 @@ export interface FileRouteTypes {
     | '/api/admin/auth/me'
     | '/api/admin/displays/audit-logs'
     | '/api/admin/displays/enrollment-codes'
+    | '/api/admin/integrations/$integration'
     | '/api/displays/enrollments/$requestId'
     | '/api/surveys/displays/$displayId'
     | '/api/transport/stops/nearby'
     | '/api/displays/enrollments'
     | '/api/admin/displays/$displayId/revoke-session'
+    | '/api/admin/integrations/$integration/refresh'
+    | '/api/admin/integrations/$integration/restore'
     | '/api/transport/stops/$stopId/departures'
     | '/api/admin/displays/enrollments/$requestId/approve'
     | '/api/admin/displays/enrollments/$requestId/reject'
@@ -464,6 +533,7 @@ export interface FileRouteTypes {
     | '/setup'
     | '/throw-error'
     | '/admin/displays'
+    | '/admin/integrations'
     | '/admin/login'
     | '/display/$displayId'
     | '/rueckmeldung/$displayId'
@@ -473,10 +543,12 @@ export interface FileRouteTypes {
     | '/api/admin/displays'
     | '/admin/displays/$displayId'
     | '/admin/displays/pending'
+    | '/api/admin/integrations'
     | '/api/admin/surveys'
     | '/api/calendar/events'
     | '/api/displays/session'
     | '/api/substitution/plans'
+    | '/api/substitution/status'
     | '/api/surveys/submissions'
     | '/api/warnings/current'
     | '/admin/displays/'
@@ -490,11 +562,14 @@ export interface FileRouteTypes {
     | '/api/admin/auth/me'
     | '/api/admin/displays/audit-logs'
     | '/api/admin/displays/enrollment-codes'
+    | '/api/admin/integrations/$integration'
     | '/api/displays/enrollments/$requestId'
     | '/api/surveys/displays/$displayId'
     | '/api/transport/stops/nearby'
     | '/api/displays/enrollments/'
     | '/api/admin/displays/$displayId/revoke-session'
+    | '/api/admin/integrations/$integration/refresh'
+    | '/api/admin/integrations/$integration/restore'
     | '/api/transport/stops/$stopId/departures'
     | '/api/admin/displays/enrollments/$requestId/approve'
     | '/api/admin/displays/enrollments/$requestId/reject'
@@ -508,10 +583,12 @@ export interface RootRouteChildren {
   DisplayDisplayIdRoute: typeof DisplayDisplayIdRoute
   RueckmeldungDisplayIdRoute: typeof RueckmeldungDisplayIdRoute
   ApiAdminDisplaysRouteRoute: typeof ApiAdminDisplaysRouteRouteWithChildren
+  ApiAdminIntegrationsRoute: typeof ApiAdminIntegrationsRouteWithChildren
   ApiAdminSurveysRoute: typeof ApiAdminSurveysRoute
   ApiCalendarEventsRoute: typeof ApiCalendarEventsRoute
   ApiDisplaysSessionRoute: typeof ApiDisplaysSessionRoute
   ApiSubstitutionPlansRoute: typeof ApiSubstitutionPlansRoute
+  ApiSubstitutionStatusRoute: typeof ApiSubstitutionStatusRoute
   ApiSurveysSubmissionsRoute: typeof ApiSurveysSubmissionsRoute
   ApiWarningsCurrentRoute: typeof ApiWarningsCurrentRoute
   ApiAdminAuthCredentialsRoute: typeof ApiAdminAuthCredentialsRoute
@@ -568,6 +645,13 @@ declare module '@tanstack/react-router' {
       path: '/displays'
       fullPath: '/admin/displays'
       preLoaderRoute: typeof AdminDisplaysRouteRouteImport
+      parentRoute: typeof AdminRouteRoute
+    }
+    '/admin/integrations': {
+      id: '/admin/integrations'
+      path: '/integrations'
+      fullPath: '/admin/integrations'
+      preLoaderRoute: typeof AdminIntegrationsRouteImport
       parentRoute: typeof AdminRouteRoute
     }
     '/admin/login': {
@@ -640,6 +724,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAdminDisplaysRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/admin/integrations': {
+      id: '/api/admin/integrations'
+      path: '/api/admin/integrations'
+      fullPath: '/api/admin/integrations'
+      preLoaderRoute: typeof ApiAdminIntegrationsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/admin/surveys': {
       id: '/api/admin/surveys'
       path: '/api/admin/surveys'
@@ -666,6 +757,13 @@ declare module '@tanstack/react-router' {
       path: '/api/substitution/plans'
       fullPath: '/api/substitution/plans'
       preLoaderRoute: typeof ApiSubstitutionPlansRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/substitution/status': {
+      id: '/api/substitution/status'
+      path: '/api/substitution/status'
+      fullPath: '/api/substitution/status'
+      preLoaderRoute: typeof ApiSubstitutionStatusRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/surveys/submissions': {
@@ -745,6 +843,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAdminDisplaysEnrollmentsRouteRouteImport
       parentRoute: typeof ApiAdminDisplaysRouteRoute
     }
+    '/api/admin/integrations/$integration': {
+      id: '/api/admin/integrations/$integration'
+      path: '/$integration'
+      fullPath: '/api/admin/integrations/$integration'
+      preLoaderRoute: typeof ApiAdminIntegrationsIntegrationRouteImport
+      parentRoute: typeof ApiAdminIntegrationsRoute
+    }
     '/api/displays/enrollments/': {
       id: '/api/displays/enrollments/'
       path: '/api/displays/enrollments'
@@ -779,6 +884,20 @@ declare module '@tanstack/react-router' {
       fullPath: '/api/admin/displays/$displayId/revoke-session'
       preLoaderRoute: typeof ApiAdminDisplaysDisplayIdRevokeSessionRouteImport
       parentRoute: typeof ApiAdminDisplaysDisplayIdRouteRoute
+    }
+    '/api/admin/integrations/$integration/refresh': {
+      id: '/api/admin/integrations/$integration/refresh'
+      path: '/refresh'
+      fullPath: '/api/admin/integrations/$integration/refresh'
+      preLoaderRoute: typeof ApiAdminIntegrationsIntegrationRefreshRouteImport
+      parentRoute: typeof ApiAdminIntegrationsIntegrationRoute
+    }
+    '/api/admin/integrations/$integration/restore': {
+      id: '/api/admin/integrations/$integration/restore'
+      path: '/restore'
+      fullPath: '/api/admin/integrations/$integration/restore'
+      preLoaderRoute: typeof ApiAdminIntegrationsIntegrationRestoreRouteImport
+      parentRoute: typeof ApiAdminIntegrationsIntegrationRoute
     }
     '/api/transport/stops/$stopId/departures': {
       id: '/api/transport/stops/$stopId/departures'
@@ -821,6 +940,7 @@ const AdminDisplaysRouteRouteWithChildren =
 
 interface AdminRouteRouteChildren {
   AdminDisplaysRouteRoute: typeof AdminDisplaysRouteRouteWithChildren
+  AdminIntegrationsRoute: typeof AdminIntegrationsRoute
   AdminLoginRoute: typeof AdminLoginRoute
   AdminIndexRoute: typeof AdminIndexRoute
   AdminSurveysIndexRoute: typeof AdminSurveysIndexRoute
@@ -828,6 +948,7 @@ interface AdminRouteRouteChildren {
 
 const AdminRouteRouteChildren: AdminRouteRouteChildren = {
   AdminDisplaysRouteRoute: AdminDisplaysRouteRouteWithChildren,
+  AdminIntegrationsRoute: AdminIntegrationsRoute,
   AdminLoginRoute: AdminLoginRoute,
   AdminIndexRoute: AdminIndexRoute,
   AdminSurveysIndexRoute: AdminSurveysIndexRoute,
@@ -905,6 +1026,36 @@ const ApiAdminDisplaysRouteRouteWithChildren =
     ApiAdminDisplaysRouteRouteChildren,
   )
 
+interface ApiAdminIntegrationsIntegrationRouteChildren {
+  ApiAdminIntegrationsIntegrationRefreshRoute: typeof ApiAdminIntegrationsIntegrationRefreshRoute
+  ApiAdminIntegrationsIntegrationRestoreRoute: typeof ApiAdminIntegrationsIntegrationRestoreRoute
+}
+
+const ApiAdminIntegrationsIntegrationRouteChildren: ApiAdminIntegrationsIntegrationRouteChildren =
+  {
+    ApiAdminIntegrationsIntegrationRefreshRoute:
+      ApiAdminIntegrationsIntegrationRefreshRoute,
+    ApiAdminIntegrationsIntegrationRestoreRoute:
+      ApiAdminIntegrationsIntegrationRestoreRoute,
+  }
+
+const ApiAdminIntegrationsIntegrationRouteWithChildren =
+  ApiAdminIntegrationsIntegrationRoute._addFileChildren(
+    ApiAdminIntegrationsIntegrationRouteChildren,
+  )
+
+interface ApiAdminIntegrationsRouteChildren {
+  ApiAdminIntegrationsIntegrationRoute: typeof ApiAdminIntegrationsIntegrationRouteWithChildren
+}
+
+const ApiAdminIntegrationsRouteChildren: ApiAdminIntegrationsRouteChildren = {
+  ApiAdminIntegrationsIntegrationRoute:
+    ApiAdminIntegrationsIntegrationRouteWithChildren,
+}
+
+const ApiAdminIntegrationsRouteWithChildren =
+  ApiAdminIntegrationsRoute._addFileChildren(ApiAdminIntegrationsRouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AdminRouteRoute: AdminRouteRouteWithChildren,
@@ -913,10 +1064,12 @@ const rootRouteChildren: RootRouteChildren = {
   DisplayDisplayIdRoute: DisplayDisplayIdRoute,
   RueckmeldungDisplayIdRoute: RueckmeldungDisplayIdRoute,
   ApiAdminDisplaysRouteRoute: ApiAdminDisplaysRouteRouteWithChildren,
+  ApiAdminIntegrationsRoute: ApiAdminIntegrationsRouteWithChildren,
   ApiAdminSurveysRoute: ApiAdminSurveysRoute,
   ApiCalendarEventsRoute: ApiCalendarEventsRoute,
   ApiDisplaysSessionRoute: ApiDisplaysSessionRoute,
   ApiSubstitutionPlansRoute: ApiSubstitutionPlansRoute,
+  ApiSubstitutionStatusRoute: ApiSubstitutionStatusRoute,
   ApiSurveysSubmissionsRoute: ApiSurveysSubmissionsRoute,
   ApiWarningsCurrentRoute: ApiWarningsCurrentRoute,
   ApiAdminAuthCredentialsRoute: ApiAdminAuthCredentialsRoute,

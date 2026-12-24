@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpServer;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -212,13 +213,20 @@ public class DSBMobileTest {
 	}
 
 	@Test
+	public void providerRejectionExposesOnlyItsNumericResultCode() {
+		JsonObject response = new JsonObject();
+		response.addProperty("Resultcode", 1);
+
+		DSBMobile.ResultException failure = assertThrows(DSBMobile.ResultException.class,
+				() -> new MockDSBMobile(response).getTimeTables());
+
+		assertEquals(1, failure.resultCode());
+		assertEquals("DSB rejected the request (result 1)", failure.getMessage());
+	}
+
+	@Test
 	public void helpersViaReflection() throws Exception {
 		DSBMobile mobile = new DSBMobile("u", "p");
-		Method unescape = DSBMobile.class.getDeclaredMethod("unescapeString", String.class);
-		unescape.setAccessible(true);
-		String result = (String) unescape.invoke(mobile, "Line\\nTab\\tä");
-		assertEquals("Line\nTab\tä", result);
-
 		Method format = DSBMobile.class.getDeclaredMethod("getFormattedTime", java.util.Date.class);
 		format.setAccessible(true);
 		java.util.Date d = new java.util.Date(0);
@@ -234,6 +242,29 @@ public class DSBMobileTest {
 		one.addProperty("Title", "a");
 		arr.add(one);
 		assertEquals(one, find.invoke(mobile, arr, "a"));
+	}
+
+	@Test
+	public void pullDataPreservesPasswordCharactersThroughTheDsbEnvelope() throws Exception {
+		String password = "fixture\\backslash\"quote<&ä";
+		CloseTrackingOutputStream sent = new CloseTrackingOutputStream();
+		JsonObject response = new JsonObject();
+		response.addProperty("d", Base64.encode("{\"Result\":\"ok\"}"));
+		FakeHttpURLConnection connection = new FakeHttpURLConnection(URI.create("http://localhost/test").toURL(),
+				new CloseTrackingInputStream(response.toString().getBytes(StandardCharsets.UTF_8)), sent);
+		DSBMobile mobile = new DSBMobile("fixture-user", password) {
+			@Override
+			HttpURLConnection openConnection(URL url) {
+				return connection;
+			}
+		};
+
+		mobile.pullData();
+
+		JsonObject request = JsonParser.parseString(sent.toString(StandardCharsets.UTF_8)).getAsJsonObject()
+				.getAsJsonObject("req");
+		String innerJson = Base64.decompress(request.get("Data").getAsString());
+		assertEquals(password, JsonParser.parseString(innerJson).getAsJsonObject().get("UserPw").getAsString());
 	}
 
 	@Test
@@ -253,6 +284,23 @@ public class DSBMobileTest {
 		assertEquals(5000, connection.getConnectTimeoutValue());
 		assertEquals(10000, connection.getReadTimeoutValue());
 		assertTrue(outputStream.isClosed());
+		assertTrue(inputStream.isClosed());
+		assertTrue(connection.isDisconnected());
+	}
+
+	@Test
+	public void pullDataStopsReadingAnOversizedResponseAndDisconnects() throws Exception {
+		byte[] oversizedPayload = new byte[4 * 1024 * 1024 + 128];
+		java.util.Arrays.fill(oversizedPayload, (byte) ' ');
+		CloseTrackingInputStream inputStream = new CloseTrackingInputStream(oversizedPayload);
+		FakeHttpURLConnection connection = new FakeHttpURLConnection(URI.create("http://localhost/test").toURL(),
+				inputStream, new CloseTrackingOutputStream());
+		DSBMobile mobile = new ConnectionDSBMobile(connection, connection.getURL());
+
+		RuntimeException failure = assertThrows(RuntimeException.class, mobile::pullData);
+
+		assertFalse(failure.getMessage().contains("localhost"));
+		assertEquals("DSB response exceeded its budget", failure.getCause().getMessage());
 		assertTrue(inputStream.isClosed());
 		assertTrue(connection.isDisconnected());
 	}

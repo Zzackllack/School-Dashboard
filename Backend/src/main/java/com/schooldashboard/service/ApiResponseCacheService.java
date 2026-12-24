@@ -32,10 +32,20 @@ public class ApiResponseCacheService {
 		}
 
 		String json = toJson(payload);
-		if (json == null || json.isBlank()) {
-			return;
+		if (json != null && !json.isBlank()) {
+			storeJson(cacheKey, json);
 		}
+	}
 
+	public void storeRequired(String cacheKey, Object payload) {
+		String json = toJson(payload);
+		if (json == null || json.isBlank()) {
+			throw new IllegalStateException("Could not serialize the published snapshot");
+		}
+		storeJson(cacheKey, json);
+	}
+
+	private void storeJson(String cacheKey, String json) {
 		String contentHash = hashContent(json);
 		for (int attempt = 0; attempt < 2; attempt++) {
 			Optional<ApiResponseCache> existing = repository.findById(cacheKey);

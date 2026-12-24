@@ -460,7 +460,7 @@ export function BrutalistHighDensityTheme({ displayId }: DisplayThemeProps) {
                 Lade Vertretungspläne…
               </p>
             </div>
-          ) : isError ? (
+          ) : isError && plans === undefined ? (
             <div className="flex flex-1 items-center justify-center border-black bg-[#f5f4f0] p-6">
               <p className="font-mono text-xs uppercase tracking-[0.2em] text-red-700/80">
                 Vertretungspläne nicht verfügbar
